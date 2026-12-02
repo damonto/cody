@@ -6,7 +6,12 @@ import {
   type ConsumeResetResult,
 } from "../oauth/schema.ts";
 import { safeError } from "../oauth/state.ts";
-import type { AccountState } from "../oauth/provider.ts";
+import type {
+  AccountServices,
+  AccountState,
+  QuotaRefreshOptions,
+} from "../oauth/provider.ts";
+import { OAuthAccountStatus } from "../oauth/values.ts";
 import { type CodexClient, parseModels, parseResetCredits } from "./api.ts";
 import { mergeCodexQuotaRefresh, parseUsage } from "./quota.ts";
 import { nativeCodexCredentialSchema as codexCredentialSchema } from "./account-schema.ts";
@@ -24,6 +29,7 @@ export class CodexInventory {
     private readonly client: () => Promise<
       Pick<CodexClient, "models" | "usage" | "resetCredits" | "consumeReset">
     >,
+    private readonly captureQuotaCooldown: AccountServices["captureQuotaCooldown"],
   ) {}
   /** Retry read-only metadata once with a fenced credential refresh. */
   private async codexRead<T>(
@@ -61,8 +67,14 @@ export class CodexInventory {
       ).value,
     );
   }
-  async quota(generation: number): Promise<void> {
+  async quota(
+    generation: number,
+    options?: QuotaRefreshOptions,
+  ): Promise<void> {
     let token = codexCredentialSchema.parse(await this.state.resolve());
+    const clearCooldown = options?.reconcileCooldown
+      ? await this.captureQuotaCooldown()
+      : undefined;
     const startedAt = Date.now();
     let completedAt = startedAt;
     let usage: ReturnType<typeof parseUsage> | undefined;
@@ -79,17 +91,27 @@ export class CodexInventory {
     }
     // A reset-credit lookup failure never hides the usage windows.
     const resets = await this.fetchResetCredits(token);
+    let recovered = false;
     await this.state.update(generation, (account) => {
       if (account.provider_type !== ProviderType.Codex)
         throw new OAuthError("Account provider changed", 409);
-      if (usage)
+      if (usage && startedAt >= account.codex_quota_sync.full_observed_at) {
         Object.assign(
           account,
           mergeCodexQuotaRefresh(account, usage, startedAt, completedAt),
         );
+        recovered = usage.quota_recovered;
+      }
       account.quota.reset_credits = resets;
       account.quota.last_error = lastError;
     });
+    const current = this.state.current();
+    if (
+      recovered &&
+      current.generation === generation &&
+      current.status === OAuthAccountStatus.Ready
+    )
+      await clearCooldown?.();
   }
   private async fetchResetCredits(
     token: CodexAccess,

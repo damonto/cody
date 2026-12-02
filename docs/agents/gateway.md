@@ -67,7 +67,7 @@ Start with `src/gateway/health/health.ts` and `src/gateway/health/provider-healt
 - Catalog/model-list application health is separate from inference health. OAuth and quota application errors do not count toward inference failure streaks; explicit quota cooldowns follow provider rules. Confirmed proxy connection faults update shared proxy health only.
 - Schedule ordinary health writes with `ExecutionContext.waitUntil` in Workers; direct tests may use synchronous fallback. Quota writes that must precede a switch are awaited.
 - `GET /health` and `/v1/health` expose only cooldowns visible to the authenticated key. `DELETE /health/{provider_id}` and its `/v1` alias clear one cooldown; `scope=catalog` selects catalog health.
-- The console reads account cooldowns and their `quota` reason from `/console/api/provider-accounts/health`. Successful manual or automatic resets clear the affected account's inference cooldown.
+- The console reads account cooldowns and their `quota` reason from `/console/api/provider-accounts/health`. Successful manual or automatic resets clear the affected account's inference cooldown. A full native Codex quota read can clear the quota cooldown captured for the configured credential before the upstream read. A later quota rejection preserves the cooldown even if the reset time is unchanged.
 
 ## SOCKS5 transport
 

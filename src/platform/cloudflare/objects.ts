@@ -75,6 +75,9 @@ export class ProviderHealth extends DurableObject<Env> {
   getStatus() {
     return this.core.getStatus();
   }
+  getQuotaCooldown() {
+    return this.core.getQuotaCooldown();
+  }
   recordSuccess() {
     return this.core.recordSuccess();
   }
@@ -90,8 +93,8 @@ export class ProviderHealth extends DurableObject<Env> {
   rotate(ids: string[], advance: boolean) {
     return this.core.rotate(ids, advance);
   }
-  clearQuotaCooldownUntil(until: number) {
-    return this.core.clearQuotaCooldownUntil(until);
+  clearQuotaCooldownUntil(until: number, revision?: string | null) {
+    return this.core.clearQuotaCooldownUntil(until, revision);
   }
   claimLease(name: string, ttlMs: number) {
     return this.core.claimLease(name, ttlMs);

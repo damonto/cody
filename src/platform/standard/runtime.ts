@@ -173,9 +173,10 @@ export async function createRuntime(
           call((core) => core.recordImmediateFailure()),
         recordCooldownUntil: (...args) =>
           call((core) => core.recordCooldownUntil(...args)),
+        getQuotaCooldown: () => call((core) => core.getQuotaCooldown()),
         rotate: (...args) => call((core) => core.rotate(...args)),
-        clearQuotaCooldownUntil: (until) =>
-          call((core) => core.clearQuotaCooldownUntil(until)),
+        clearQuotaCooldownUntil: (...args) =>
+          call((core) => core.clearQuotaCooldownUntil(...args)),
         claimLease: (...args) => call((core) => core.claimLease(...args)),
         prepareResetLease: (...args) =>
           call((core) => core.prepareResetLease(...args)),

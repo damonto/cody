@@ -1,5 +1,9 @@
 import { quotaIsStale, safeError } from "./state.ts";
-import type { AccountMetadata, AccountState } from "./provider.ts";
+import type {
+  AccountMetadata,
+  AccountState,
+  QuotaRefreshOptions,
+} from "./provider.ts";
 
 interface InventoryState extends Pick<AccountState, "current" | "update"> {
   refresh(
@@ -34,12 +38,15 @@ export class AccountInventory {
       }
     });
   }
-  async refreshQuota(force: boolean): Promise<void> {
+  async refreshQuota(
+    force: boolean,
+    options?: QuotaRefreshOptions,
+  ): Promise<void> {
     if (!force && !quotaIsStale(this.state.current())) return;
     const generation = this.state.current().generation;
     await this.state.refresh("quota", generation, async () => {
       try {
-        await this.metadata().quota(generation);
+        await this.metadata().quota(generation, options);
       } catch (error) {
         if (this.state.current().generation === generation)
           await this.state.update(generation, (account) => {

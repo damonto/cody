@@ -9,7 +9,11 @@ import {
 import { ProviderType } from "../../config/values.ts";
 import { type ApiProtocol } from "../protocol-values.ts";
 
-import type { LeaseGrant, ResetOperation } from "./provider-health.ts";
+import type {
+  LeaseGrant,
+  QuotaCooldown,
+  ResetOperation,
+} from "./provider-health.ts";
 import type {
   ProviderConfig,
   ProviderHealthSnapshot,
@@ -93,6 +97,7 @@ export interface StoredProviderHealthState {
   failure_window_started_at: number | null;
   cooling_until: number | null;
   reason?: HealthCooldownReason | null;
+  quota_revision?: string;
 }
 
 export interface CoolingProviderHealth extends ProviderHealthSnapshot {
@@ -124,6 +129,7 @@ export class ProviderHealthState {
   private failureWindowStartedAt: number | null = null;
   private coolingUntil: number | null = null;
   private reason: HealthCooldownReason | null = null;
+  private quotaRevision: string | undefined;
 
   constructor(
     private readonly clock: () => number = () => Date.now(),
@@ -134,6 +140,7 @@ export class ProviderHealthState {
       this.failureWindowStartedAt = stored.failure_window_started_at;
       this.coolingUntil = stored.cooling_until;
       this.reason = stored.reason ?? null;
+      this.quotaRevision = stored.quota_revision;
     }
   }
 
@@ -180,6 +187,9 @@ export class ProviderHealthState {
       failure_window_started_at: this.failureWindowStartedAt,
       cooling_until: this.coolingUntil,
       ...(this.reason === null ? {} : { reason: this.reason }),
+      ...(this.reason === HealthCooldownReason.Quota && this.quotaRevision
+        ? { quota_revision: this.quotaRevision }
+        : {}),
     };
   }
 
@@ -191,8 +201,7 @@ export class ProviderHealthState {
   }
 
   recordSuccess(): ProviderHealthSnapshot {
-    // A request that started before the quota ran out may still succeed; only
-    // the reset time, a spent reset or a manual clear ends a quota cooldown.
+    // An inference request that started before the quota ran out may still succeed.
     if (this.snapshot().reason === HealthCooldownReason.Quota)
       return this.snapshot();
     return this.clear();
@@ -211,6 +220,14 @@ export class ProviderHealthState {
     ) {
       this.coolingUntil = until;
       this.reason = reason;
+    }
+    // A later quota rejection still counts when the existing deadline is longer.
+    if (
+      reason === HealthCooldownReason.Quota &&
+      this.reason === HealthCooldownReason.Quota &&
+      until > now
+    ) {
+      this.quotaRevision = crypto.randomUUID();
     }
     return this.snapshot(now);
   }
@@ -321,7 +338,7 @@ export async function providerIsAvailable(
 }
 
 export async function getCredentialAvailability(
-  env: Bindings,
+  env: Pick<Bindings, "HEALTH">,
   providerId: string,
   credentialId: string,
   scope: HealthScope = HealthScope.Inference,
@@ -568,17 +585,31 @@ export async function clearProviderHealth(
 }
 
 export function clearCredentialQuotaCooldownUntil(
-  env: Bindings,
+  env: Pick<Bindings, "HEALTH">,
   providerId: string,
   credentialId: string,
   until: number,
+  revision?: string | null,
 ): Promise<boolean> {
   return credentialHealthStub(
     env,
     providerId,
     credentialId,
     HealthScope.Inference,
-  ).clearQuotaCooldownUntil(until);
+  ).clearQuotaCooldownUntil(until, revision);
+}
+
+export function getCredentialQuotaCooldown(
+  env: Pick<Bindings, "HEALTH">,
+  providerId: string,
+  credentialId: string,
+): Promise<QuotaCooldown | null> {
+  return credentialHealthStub(
+    env,
+    providerId,
+    credentialId,
+    HealthScope.Inference,
+  ).getQuotaCooldown();
 }
 
 export async function clearCredentialHealth(

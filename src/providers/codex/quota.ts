@@ -78,11 +78,24 @@ function finite(value: unknown): number | null {
   const result = Number(value);
   return Number.isFinite(result) ? result : null;
 }
+function subscriptionActiveUntil(value: unknown): string | null {
+  let numeric: number | null = null;
+  if (typeof value === "number") numeric = value;
+  else if (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()))
+    numeric = Number(value.trim());
+  let timestamp = NaN;
+  if (numeric !== null && Number.isFinite(numeric))
+    timestamp = numeric < 1_000_000_000_000 ? numeric * 1000 : numeric;
+  else if (typeof value === "string" && value.trim())
+    timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
 export function codexLimitId(value: string): string {
   const normalized = value.trim().toLowerCase().replaceAll("-", "_");
   return normalized === "codex_code_review" ? "code_review" : normalized;
 }
-
 function windowName(seconds: number | null): string | null {
   if (seconds === null) return null;
   if (seconds === 18_000) return "5h";
@@ -153,7 +166,9 @@ function parseCodexLimit(
 export interface CodexUsage {
   readonly groups: QuotaSnapshot["groups"];
   readonly plan_type: string | null;
+  readonly subscription_active_until: string | null;
   readonly limit_reached: boolean;
+  readonly quota_recovered: boolean;
   readonly credits_balance: QuotaSnapshot["credits_balance"];
   readonly available_resets: number | null;
 }
@@ -196,7 +211,16 @@ export function parseUsage(value: unknown, now = Date.now()): CodexUsage {
       )
       .slice(0, MAX_CODEX_QUOTA_GROUPS),
     plan_type: str(data.plan_type),
+    subscription_active_until: subscriptionActiveUntil(
+      data.subscription_active_until ?? data.subscriptionActiveUntil,
+    ),
     limit_reached: main.limit_reached === true || main.allowed === false,
+    quota_recovered:
+      main.allowed === true &&
+      groups.every((group) => group.limit_reached !== true) &&
+      object(data.spend_control).reached !== true &&
+      data.rate_limit_reached_type == null &&
+      data.rate_limit_upsell == null,
     credits_balance: Object.keys(credits).length
       ? {
           has_credits: credits.has_credits === true,
@@ -234,10 +258,9 @@ function windowObservation(
 function updatePlan(state: CodexQuotaState, plan: string) {
   if (state.codex) state.codex.plan_type = plan;
   state.quota.subscription = {
-    ...state.quota.subscription,
     tier_id: plan,
     tier_name: state.quota.subscription?.tier_name ?? null,
-    active_until: state.codex?.subscription_active_until ?? null,
+    active_until: state.quota.subscription?.active_until ?? null,
   };
 }
 type QuotaBucket = QuotaSnapshot["groups"][number]["buckets"][number];
@@ -358,6 +381,12 @@ export function mergeCodexQuotaRefresh(
     if (plan) updatePlan(next, plan);
     sync.plan_observed_at = startedAt;
   }
+  if (next.quota.subscription || usage.subscription_active_until !== null)
+    next.quota.subscription = {
+      tier_id: next.quota.subscription?.tier_id ?? null,
+      tier_name: next.quota.subscription?.tier_name ?? null,
+      active_until: usage.subscription_active_until,
+    };
   if (startedAt > sync.credits_observed_at) {
     next.quota.credits_balance = usage.credits_balance && {
       ...usage.credits_balance,

@@ -41,7 +41,9 @@ export function nativeCodexAccount(
       state.current().codex?.is_fedramp ?? false,
     );
   };
-  const inventory = new CodexInventory(state, client);
+  const inventory = new CodexInventory(state, client, () =>
+    services.captureQuotaCooldown(),
+  );
   return {
     recoverUnauthorized: true,
     authorization: {

@@ -123,6 +123,69 @@ test("the first full read fills missing metadata while retaining a newer observe
   assert.equal(previous.quota.groups[0].buckets[0].window, null);
 });
 
+test("the live subscription end overrides the ID-token claim and clears when absent", () => {
+  const current = state();
+  current.codex.subscription_active_until = "2026-11-24T02:44:50.000Z";
+  const liveUntil = 1_800_003_600;
+  const next = mergeCodexQuotaRefresh(
+    current,
+    usage(10, 20, { subscription_active_until: liveUntil }),
+    now,
+    now + 10,
+  );
+  assert.equal(
+    next.quota.subscription.active_until,
+    new Date(liveUntil * 1000).toISOString(),
+  );
+  assert.equal(
+    next.codex.subscription_active_until,
+    "2026-11-24T02:44:50.000Z",
+  );
+  const observed = observe(
+    next,
+    { rate_limits: { primary: { used_percent: 15 } }, plan_type: "pro" },
+    now + 20,
+  );
+  assert.equal(
+    observed.quota.subscription.active_until,
+    new Date(liveUntil * 1000).toISOString(),
+  );
+  const absent = mergeCodexQuotaRefresh(
+    observed,
+    usage(20, 30),
+    now + 30,
+    now + 40,
+  );
+  assert.equal(absent.quota.subscription.active_until, null);
+  assert.equal(
+    absent.codex.subscription_active_until,
+    "2026-11-24T02:44:50.000Z",
+  );
+});
+
+test("quota recovery requires explicit permission and no reported quota restriction", () => {
+  const available = {
+    plan_type: "plus",
+    rate_limit: { allowed: true, primary_window: { used_percent: 100 } },
+  };
+  assert.equal(parseUsage(available).quota_recovered, true);
+  for (const restriction of [
+    { rate_limit: null },
+    { rate_limit: { primary_window: { used_percent: 5 } } },
+    { rate_limit: { allowed: false } },
+    { rate_limit: { allowed: true, limit_reached: true } },
+    { code_review_rate_limit: { limit_reached: true } },
+    { spend_control: { reached: true } },
+    { rate_limit_reached_type: { kind: "plan_limit" } },
+    { rate_limit_upsell: {} },
+  ]) {
+    assert.equal(
+      parseUsage({ ...available, ...restriction }).quota_recovered,
+      false,
+    );
+  }
+});
+
 test("out-of-order observations compare each window, plan and balance independently after persistence", () => {
   let current = observe(
     state(),

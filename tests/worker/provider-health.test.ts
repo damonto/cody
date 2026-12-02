@@ -113,3 +113,20 @@ test("a late reset completion cannot clear a later quota cooldown", async () => 
   expect(await stub.clearQuotaCooldownUntil(first + 60000)).toBe(true);
   expect((await stub.getStatus()).cooling_until).toBeNull();
 });
+
+test("a cooldown without a revision can be cleared if it is still current", async () => {
+  const stub = env.HEALTH.getByName(`legacy-quota-${crypto.randomUUID()}`);
+  const until = Date.now() + 60_000;
+  await runInDurableObject(stub, async (_instance, state) => {
+    await state.storage.put("health", {
+      failures: 0,
+      failure_window_started_at: null,
+      cooling_until: until,
+      reason: "quota",
+    });
+  });
+  await evictDurableObject(stub);
+  expect(await stub.getQuotaCooldown()).toEqual({ until, revision: null });
+  expect(await stub.clearQuotaCooldownUntil(until, null)).toBe(true);
+  expect(await stub.getQuotaCooldown()).toBeNull();
+});

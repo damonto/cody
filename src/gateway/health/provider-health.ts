@@ -13,6 +13,11 @@ const HEALTH_STORAGE_KEY = "health";
 const ROTATION_STORAGE_KEY = "rotation";
 const LEASE_STORAGE_PREFIX = "lease:";
 
+export interface QuotaCooldown {
+  until: number;
+  revision: string | null;
+}
+
 export interface ResetOperation {
   credential_id: string;
   account_ref: string;
@@ -39,7 +44,8 @@ function storedStatesEqual(
     left.failures === right.failures &&
     left.failure_window_started_at === right.failure_window_started_at &&
     left.cooling_until === right.cooling_until &&
-    (left.reason ?? null) === (right.reason ?? null)
+    (left.reason ?? null) === (right.reason ?? null) &&
+    left.quota_revision === right.quota_revision
   );
 }
 
@@ -82,6 +88,21 @@ export class ProviderHealthCore {
     const snapshot = health.getStatus();
     await this.persist(stored, health.getStoredState());
     return snapshot;
+  }
+
+  async getQuotaCooldown(): Promise<QuotaCooldown | null> {
+    const stored =
+      await this.ctx.storage.get<StoredProviderHealthState>(HEALTH_STORAGE_KEY);
+    if (
+      stored?.reason !== HealthCooldownReason.Quota ||
+      stored.cooling_until === null ||
+      stored.cooling_until <= Date.now()
+    )
+      return null;
+    return {
+      until: stored.cooling_until,
+      revision: stored.quota_revision ?? null,
+    };
   }
 
   async recordSuccess(): Promise<ProviderHealthSnapshot> {
@@ -182,7 +203,10 @@ export class ProviderHealthCore {
     });
   }
 
-  async clearQuotaCooldownUntil(until: number): Promise<boolean> {
+  async clearQuotaCooldownUntil(
+    until: number,
+    revision?: string | null,
+  ): Promise<boolean> {
     return this.ctx.storage.transaction(async (tx) => {
       const stored =
         await tx.get<StoredProviderHealthState>(HEALTH_STORAGE_KEY);
@@ -194,7 +218,8 @@ export class ProviderHealthCore {
         return true;
       if (
         stored.reason !== HealthCooldownReason.Quota ||
-        stored.cooling_until !== until
+        stored.cooling_until !== until ||
+        (revision !== undefined && (stored.quota_revision ?? null) !== revision)
       )
         return false;
       await tx.delete(HEALTH_STORAGE_KEY);

@@ -35,7 +35,11 @@ import { ProviderType, CredentialAuthType } from "../../config/values.ts";
 import { z } from "zod";
 import { decryptConfig, encryptConfig } from "../../control/crypto.ts";
 import { equalSecret } from "../../shared/equal-secret.ts";
-import { configureLogging, logWarn } from "../../shared/log.ts";
+import { configureLogging, errorMessage, logWarn } from "../../shared/log.ts";
+import {
+  clearCredentialQuotaCooldownUntil,
+  getCredentialQuotaCooldown,
+} from "../../gateway/health/health.ts";
 import type { UpstreamFetch } from "../../gateway/transport/index.ts";
 import {
   providerConnection,
@@ -66,6 +70,7 @@ type AccountEnv = Pick<
   | "CONFIG_ENCRYPTION_KEY"
   | "PROXY_GROUP"
   | "UPSTREAM_HTTP"
+  | "HEALTH"
 >;
 type RefreshKind = "token" | "models" | "quota";
 interface PendingRefresh {
@@ -258,6 +263,54 @@ export class ProviderOAuthAccountCore {
   private view(): ReadonlyData<AccountView> {
     return accountView(this.requireAccount());
   }
+  private async captureQuotaCooldown(): Promise<
+    (() => Promise<void>) | undefined
+  > {
+    const account = this.requireAccount();
+    const providerId = account.provider_id;
+    try {
+      const { configuredCredentialId: credentialId } =
+        await this.configuredConnection(account.connection);
+      if (credentialId === null) return undefined;
+      const cooldown = await getCredentialQuotaCooldown(
+        this.env,
+        providerId,
+        credentialId,
+      );
+      if (!cooldown) return undefined;
+      return async () => {
+        try {
+          const current = this.requireAccount();
+          if (current.generation !== account.generation) return;
+          const binding = await this.configuredConnection(current.connection);
+          if (
+            binding.configuredCredentialId !== credentialId ||
+            this.requireAccount().generation !== account.generation
+          )
+            return;
+          await clearCredentialQuotaCooldownUntil(
+            this.env,
+            providerId,
+            credentialId,
+            cooldown.until,
+            cooldown.revision,
+          );
+        } catch (error) {
+          logWarn("health.quota_cooldown.clear_failed", {
+            provider_id: providerId,
+            credential_id: credentialId,
+            error: errorMessage(error),
+          });
+        }
+      };
+    } catch (error) {
+      logWarn("health.quota_cooldown.read_failed", {
+        provider_id: providerId,
+        error: errorMessage(error),
+      });
+      return undefined;
+    }
+  }
 
   private session(id: string, actor: string): Session {
     return this.ownedSession(this.requireAccount(), id, actor);
@@ -369,6 +422,7 @@ export class ProviderOAuthAccountCore {
       {
         outbound: (connection, config) => this.outbound(connection, config),
         configuredConnection: (fallback) => this.configuredConnection(fallback),
+        captureQuotaCooldown: () => this.captureQuotaCooldown(),
         hostId: () => siwcHostId(this.env.CODY_DB),
         context: this.ctx,
       },
@@ -378,6 +432,7 @@ export class ProviderOAuthAccountCore {
   private async configuredConnection(fallback: ProviderConnection): Promise<{
     connection: ProviderConnection;
     config: ProxyConfiguration;
+    configuredCredentialId: string | null;
   }> {
     const account = this.requireAccount();
     const store = new ControlStore(
@@ -413,6 +468,7 @@ export class ProviderOAuthAccountCore {
         provider && credential
           ? providerConnection(provider, credential)
           : fallback,
+      configuredCredentialId: credential?.id ?? null,
       // OAuth setup may precede credential creation. Do not pass inference-only
       // proxy owner inventories through this management transport boundary.
       config: proxyConfigurationSchema.parse(config),
@@ -891,7 +947,9 @@ export class ProviderOAuthAccountCore {
         await this.inventoryFor(command.mode).refreshModels();
         return this.view();
       case "quota":
-        await this.inventoryFor(command.mode).refreshQuota(command.force);
+        await this.inventoryFor(command.mode).refreshQuota(command.force, {
+          reconcileCooldown: true,
+        });
         return this.view();
       case "siwc_disconnect": {
         const account = this.requireAccount();

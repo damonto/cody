@@ -2,6 +2,7 @@ import { type HealthCooldownReason } from "../gateway/health/values.ts";
 
 import type {
   LeaseGrant,
+  QuotaCooldown,
   ResetOperation,
 } from "../gateway/health/provider-health.ts";
 /**
@@ -87,7 +88,11 @@ export interface ObjectNamespace<T> {
 }
 
 export interface HealthObject {
-  clearQuotaCooldownUntil(until: number): Promise<boolean>;
+  clearQuotaCooldownUntil(
+    until: number,
+    revision?: string | null,
+  ): Promise<boolean>;
+  getQuotaCooldown(): Promise<QuotaCooldown | null>;
   getStatus(): Promise<ProviderHealthSnapshot>;
   recordSuccess(): Promise<ProviderHealthSnapshot>;
   recordFailure(): Promise<ProviderHealthSnapshot>;

@@ -81,6 +81,8 @@ export interface AccountServices {
   configuredConnection(
     fallback: ProviderConnection,
   ): Promise<{ connection: ProviderConnection; config: ProxyConfiguration }>;
+  /** Capture a conditional clear before the provider sends its quota read. */
+  captureQuotaCooldown(): Promise<(() => Promise<void>) | undefined>;
   hostId(): Promise<string>;
   context: Pick<ObjectContext, "waitUntil">;
 }
@@ -115,9 +117,13 @@ export interface AccountAuthorization {
   initialize(): Promise<void>;
 }
 
+export interface QuotaRefreshOptions {
+  reconcileCooldown: boolean;
+}
+
 export interface AccountMetadata {
   models(): Promise<AccountModel[]>;
-  quota(generation: number): Promise<void>;
+  quota(generation: number, options?: QuotaRefreshOptions): Promise<void>;
 }
 
 export interface AccountProvider {

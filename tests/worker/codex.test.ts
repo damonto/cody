@@ -1117,6 +1117,7 @@ test("a slow full refresh updates untouched quota and clears exhaustion while re
           primary_window: { used_percent: 10, limit_window_seconds: 18000 },
           secondary_window: { used_percent: 20, limit_window_seconds: 604800 },
         },
+        subscription_active_until: "2027-01-01T00:00:00Z",
         code_review_rate_limit: { primary_window: { used_percent: 30 } },
       });
     }
@@ -1154,6 +1155,9 @@ test("a slow full refresh updates untouched quota and clears exhaustion while re
     accountViewSchema,
   );
   expect(view.codex?.plan_type).toBe("pro");
+  expect(view.quota.subscription?.active_until).toBe(
+    "2027-01-01T00:00:00.000Z",
+  );
   expect(
     view.quota.groups[0].buckets.map((bucket) => bucket.used_percent),
   ).toEqual([5, 20]);
@@ -1170,6 +1174,108 @@ test("a slow full refresh updates untouched quota and clears exhaustion while re
       account.connection.credential_id,
     ),
   ).toMatchObject({ available: true });
+});
+
+test("a full quota refresh clears only the configured credential after explicit recovery", async () => {
+  const account = await ready("quota-health-draft");
+  const credentialId = "quota-health-saved";
+  const config = codexConfig([
+    {
+      ref: account.ref,
+      connection: { ...account.connection, credential_id: credentialId },
+    },
+  ]);
+  await setTestConfiguration(
+    env.CODY_DB,
+    env.CONFIG_ENCRYPTION_KEY,
+    JSON.stringify(config),
+  );
+  const upstreamAccount = `acct-${account.connection.credential_id}`;
+  exhausted.set(upstreamAccount, 600);
+  expect((await infer(config)).status).toBe(429);
+  exhausted.delete(upstreamAccount);
+  const health = () => getCredentialAvailability(env, "codex", credentialId);
+  const draft = env.HEALTH.getByName(
+    `key:codex:${account.connection.credential_id}`,
+  );
+  await draft.recordCooldownUntil(Date.now() + 600_000, "quota");
+
+  for (const rateLimit of [
+    null,
+    { allowed: false, primary_window: { used_percent: 100 } },
+  ]) {
+    vi.stubGlobal("fetch", async (request: Request) =>
+      request.url.endsWith("/wham/usage")
+        ? Response.json({ plan_type: "plus", rate_limit: rateLimit })
+        : send(request),
+    );
+    expect(
+      await account.stub.run({ action: "quota", force: true }),
+    ).toMatchObject({ ok: true });
+    expect(await health()).toMatchObject({
+      available: false,
+      cooldown_reason: "quota",
+    });
+  }
+
+  vi.stubGlobal("fetch", async (request: Request) =>
+    request.url.endsWith("/wham/usage")
+      ? Response.json({
+          plan_type: "plus",
+          rate_limit: {
+            allowed: true,
+            limit_reached: false,
+            primary_window: { used_percent: 10, limit_window_seconds: 18000 },
+          },
+        })
+      : send(request),
+  );
+  expect(
+    await account.stub.run({ action: "quota", force: true }),
+  ).toMatchObject({ ok: true });
+  expect(await health()).toMatchObject({ available: true });
+  expect(await draft.getStatus()).toMatchObject({ reason: "quota" });
+  expect(await servedBy(config)).toBe(upstreamAccount);
+});
+
+test("a repeated quota rejection during a full read preserves the cooldown even with the same reset time", async () => {
+  const account = await ready("quota-health-race");
+  const config = codexConfig([account]);
+  await setTestConfiguration(
+    env.CODY_DB,
+    env.CONFIG_ENCRYPTION_KEY,
+    JSON.stringify(config),
+  );
+  const health = env.HEALTH.getByName(
+    `key:codex:${account.connection.credential_id}`,
+  );
+  const until = Date.now() + 600_000;
+  await health.recordCooldownUntil(until, "quota");
+  const original = await health.getQuotaCooldown();
+  let lookingUpCredits = false;
+  const release = deferred();
+  vi.stubGlobal("fetch", async (request: Request) => {
+    if (request.url.endsWith("/wham/usage"))
+      return Response.json({ rate_limit: { allowed: true } });
+    if (request.url.endsWith("/wham/rate-limit-reset-credits")) {
+      lookingUpCredits = true;
+      await release.promise;
+    }
+    return send(request);
+  });
+  const pending = account.stub.run({ action: "quota", force: true });
+  await vi.waitFor(() => expect(lookingUpCredits).toBe(true));
+  try {
+    await health.recordCooldownUntil(until, "quota");
+    expect(await health.getQuotaCooldown()).not.toEqual(original);
+  } finally {
+    release.resolve();
+  }
+  expect(await pending).toMatchObject({ ok: true });
+  expect(await health.getStatus()).toMatchObject({
+    cooling_until: until,
+    reason: "quota",
+  });
 });
 
 test("independent passive windows survive eviction without suppressing an ordinary full refresh", async () => {

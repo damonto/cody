@@ -332,6 +332,7 @@ test("usage maps rate-limit windows, credits and resets to the quota snapshot", 
     ],
     credits: { has_credits: true, unlimited: false, balance: 12.5 },
     rate_limit_reset_credits: { available_count: 3 },
+    subscription_active_until: 1790003600,
   });
   assert.equal(usage.plan_type, "plus");
   assert.equal(usage.limit_reached, false);
@@ -370,6 +371,10 @@ test("usage maps rate-limit windows, credits and resets to the quota snapshot", 
     balance: "12.5",
   });
   assert.equal(usage.available_resets, 3);
+  assert.equal(
+    usage.subscription_active_until,
+    new Date(1790003600 * 1000).toISOString(),
+  );
   assert.equal(
     parseUsage({ rate_limit: { allowed: false } }).limit_reached,
     true,
