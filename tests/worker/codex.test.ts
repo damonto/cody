@@ -82,6 +82,9 @@ function idToken(code: string) {
       chatgpt_account_id: `acct-${code}`,
       chatgpt_plan_type: "plus",
       ...(code === "fedramp" ? { chatgpt_account_is_fedramp: true } : {}),
+      ...(code === "subscription-fallback"
+        ? { chatgpt_subscription_active_until: "2026-11-24T02:44:50Z" }
+        : {}),
     },
   });
 }
@@ -129,6 +132,8 @@ async function send(request: Request): Promise<Response> {
         primary_window: { used_percent: 40, limit_window_seconds: 18000 },
       },
     });
+  if (url.pathname === "/backend-api/subscriptions")
+    return Response.json({ active_until: null });
   if (url.pathname === "/backend-api/wham/rate-limit-reset-credits")
     return Response.json({ credits: resetCredits });
   if (url.pathname === "/backend-api/wham/rate-limit-reset-credits/consume") {
@@ -1063,7 +1068,10 @@ test("read-only account inventory recovers 401 and reuses the new token for rese
         expires_in: 3600,
       });
     }
-    if (request.url.includes("/wham/")) {
+    if (
+      request.url.includes("/wham/") ||
+      new URL(request.url).pathname === "/backend-api/subscriptions"
+    ) {
       const token = request.headers.get("authorization")!;
       calls.push(token);
       if (token !== "Bearer fresh-inventory")
@@ -1082,7 +1090,91 @@ test("read-only account inventory recovers 401 and reuses the new token for rese
     "Bearer access-inventory-401",
     "Bearer fresh-inventory",
     "Bearer fresh-inventory",
+    "Bearer fresh-inventory",
   ]);
+});
+
+test("native quota refresh uses the workspace subscription without letting it change account readiness", async () => {
+  const account = await ready("subscription-fallback");
+  const subscriptions: Request[] = [];
+  const liveEnd = "2026-12-24T02:44:50.000Z";
+  const usageEnd = "2027-01-24T02:44:50.000Z";
+  let subscriptionStatus = 200;
+  let subscriptionBody: { active_until?: string | null } = {
+    active_until: liveEnd,
+  };
+  let oauthRefreshes = 0;
+  let usageDate: string | undefined;
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/oauth/token") {
+      oauthRefreshes++;
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+    }
+    if (pathname === "/backend-api/wham/usage")
+      return Response.json({
+        plan_type: "team",
+        rate_limit: {
+          primary_window: { used_percent: 40, limit_window_seconds: 18000 },
+        },
+        subscription_active_until: usageDate,
+      });
+    if (pathname === "/backend-api/subscriptions") {
+      subscriptions.push(request);
+      return Response.json(subscriptionBody, { status: subscriptionStatus });
+    }
+    return send(request);
+  });
+  const refresh = () =>
+    accountReply(
+      account.stub.run({ action: "quota", force: true }),
+      accountViewSchema,
+    );
+
+  expect(await refresh()).toMatchObject({
+    codex: { subscription_active_until: "2026-11-24T02:44:50Z" },
+    quota: { subscription: { tier_id: "team", active_until: liveEnd } },
+  });
+  expect(subscriptions).toHaveLength(1);
+  const [request] = subscriptions;
+  expect(request.url).toBe(
+    "https://chatgpt.com/backend-api/subscriptions?account_id=acct-subscription-fallback",
+  );
+  expect(request.method).toBe("GET");
+  expect(request.headers.get("chatgpt-account-id")).toBe(
+    "acct-subscription-fallback",
+  );
+  expect(request.headers.get("authorization")).toBe(
+    "Bearer access-subscription-fallback",
+  );
+
+  await evictDurableObject(account.stub);
+  for (const [status, body] of [
+    [401, {}],
+    [503, {}],
+    [200, {}],
+    [200, { active_until: "invalid date" }],
+  ] as const) {
+    subscriptionStatus = status;
+    subscriptionBody = body;
+    const afterFailure = await refresh();
+    expect(afterFailure.status).toBe("ready");
+    expect(afterFailure.quota.groups[0].buckets[0].used_percent).toBe(40);
+    expect(afterFailure.quota).toMatchObject({
+      last_error: null,
+      stale: false,
+      subscription: { active_until: liveEnd },
+    });
+  }
+  expect(oauthRefreshes).toBe(0);
+
+  subscriptionBody = { active_until: null };
+  expect((await refresh()).quota.subscription?.active_until).toBeNull();
+  expect(subscriptions).toHaveLength(6);
+
+  usageDate = usageEnd;
+  expect((await refresh()).quota.subscription?.active_until).toBe(usageEnd);
+  expect(subscriptions).toHaveLength(6);
 });
 
 test("a slow full refresh updates untouched quota and clears exhaustion while retaining newer passive windows", async () => {

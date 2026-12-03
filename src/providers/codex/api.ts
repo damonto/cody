@@ -456,6 +456,21 @@ export class CodexClient {
   usage(token: string, accountId: string) {
     return this.backend("/wham/usage", token, accountId, "Codex usage");
   }
+  subscription(token: string, accountId: string) {
+    const query = new URLSearchParams({ account_id: accountId });
+    return this.backend(
+      `/subscriptions?${query.toString()}`,
+      token,
+      accountId,
+      "Codex subscription",
+      {
+        headers: {
+          origin: "https://chatgpt.com",
+          referer: "https://chatgpt.com/",
+        },
+      },
+    );
+  }
   resetCredits(token: string, accountId: string) {
     return this.backend(
       "/wham/rate-limit-reset-credits",

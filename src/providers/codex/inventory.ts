@@ -13,7 +13,11 @@ import type {
 } from "../oauth/provider.ts";
 import { OAuthAccountStatus } from "../oauth/values.ts";
 import { type CodexClient, parseModels, parseResetCredits } from "./api.ts";
-import { mergeCodexQuotaRefresh, parseUsage } from "./quota.ts";
+import {
+  mergeCodexQuotaRefresh,
+  parseSubscriptionEnd,
+  parseUsage,
+} from "./quota.ts";
 import { nativeCodexCredentialSchema as codexCredentialSchema } from "./account-schema.ts";
 import type { z } from "zod";
 type CodexAccess = z.output<typeof codexCredentialSchema>;
@@ -27,7 +31,10 @@ export class CodexInventory {
   constructor(
     private readonly state: AccountState<typeof ProviderType.Codex>,
     private readonly client: () => Promise<
-      Pick<CodexClient, "models" | "usage" | "resetCredits" | "consumeReset">
+      Pick<
+        CodexClient,
+        "models" | "usage" | "subscription" | "resetCredits" | "consumeReset"
+      >
     >,
     private readonly captureQuotaCooldown: AccountServices["captureQuotaCooldown"],
   ) {}
@@ -89,8 +96,13 @@ export class CodexInventory {
     } catch (error) {
       lastError = safeError(error);
     }
-    // A reset-credit lookup failure never hides the usage windows.
-    const resets = await this.fetchResetCredits(token);
+    const usageEnd = usage?.subscription_active_until;
+    const [subscriptionEnd, resets] = await Promise.all([
+      usage && usageEnd === undefined
+        ? this.fetchSubscriptionEnd(token)
+        : usageEnd,
+      this.fetchResetCredits(token),
+    ]);
     let recovered = false;
     await this.state.update(generation, (account) => {
       if (account.provider_type !== ProviderType.Codex)
@@ -98,7 +110,12 @@ export class CodexInventory {
       if (usage && startedAt >= account.codex_quota_sync.full_observed_at) {
         Object.assign(
           account,
-          mergeCodexQuotaRefresh(account, usage, startedAt, completedAt),
+          mergeCodexQuotaRefresh(
+            account,
+            { ...usage, subscription_active_until: subscriptionEnd },
+            startedAt,
+            completedAt,
+          ),
         );
         recovered = usage.quota_recovered;
       }
@@ -112,6 +129,18 @@ export class CodexInventory {
       current.status === OAuthAccountStatus.Ready
     )
       await clearCooldown?.();
+  }
+  private async fetchSubscriptionEnd(
+    token: CodexAccess,
+  ): Promise<string | null | undefined> {
+    try {
+      // Usage accepted this token. Access to billing metadata is optional.
+      return parseSubscriptionEnd(
+        await (await this.client()).subscription(token.token, token.account_id),
+      );
+    } catch {
+      return undefined;
+    }
   }
   private async fetchResetCredits(
     token: CodexAccess,

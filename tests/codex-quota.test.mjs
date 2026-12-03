@@ -123,7 +123,7 @@ test("the first full read fills missing metadata while retaining a newer observe
   assert.equal(previous.quota.groups[0].buckets[0].window, null);
 });
 
-test("the live subscription end overrides the ID-token claim and clears when absent", () => {
+test("the live subscription end overrides the ID-token claim and only clears on explicit null", () => {
   const current = state();
   current.codex.subscription_active_until = "2026-11-24T02:44:50.000Z";
   const liveUntil = 1_800_003_600;
@@ -156,9 +156,19 @@ test("the live subscription end overrides the ID-token claim and clears when abs
     now + 30,
     now + 40,
   );
-  assert.equal(absent.quota.subscription.active_until, null);
   assert.equal(
-    absent.codex.subscription_active_until,
+    absent.quota.subscription.active_until,
+    new Date(liveUntil * 1000).toISOString(),
+  );
+  const cleared = mergeCodexQuotaRefresh(
+    absent,
+    { ...usage(20, 30), subscription_active_until: null },
+    now + 40,
+    now + 50,
+  );
+  assert.equal(cleared.quota.subscription.active_until, null);
+  assert.equal(
+    cleared.codex.subscription_active_until,
     "2026-11-24T02:44:50.000Z",
   );
 });

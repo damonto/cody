@@ -92,6 +92,16 @@ function subscriptionActiveUntil(value: unknown): string | null {
   const date = new Date(timestamp);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
+
+export function parseSubscriptionEnd(
+  value: unknown,
+): string | null | undefined {
+  const activeUntil = object(value).active_until;
+  return activeUntil === null
+    ? null
+    : (subscriptionActiveUntil(activeUntil) ?? undefined);
+}
+
 export function codexLimitId(value: string): string {
   const normalized = value.trim().toLowerCase().replaceAll("-", "_");
   return normalized === "codex_code_review" ? "code_review" : normalized;
@@ -166,7 +176,8 @@ function parseCodexLimit(
 export interface CodexUsage {
   readonly groups: QuotaSnapshot["groups"];
   readonly plan_type: string | null;
-  readonly subscription_active_until: string | null;
+  /** Undefined preserves the stored date; null clears it. */
+  readonly subscription_active_until: string | null | undefined;
   readonly limit_reached: boolean;
   readonly quota_recovered: boolean;
   readonly credits_balance: QuotaSnapshot["credits_balance"];
@@ -211,9 +222,10 @@ export function parseUsage(value: unknown, now = Date.now()): CodexUsage {
       )
       .slice(0, MAX_CODEX_QUOTA_GROUPS),
     plan_type: str(data.plan_type),
-    subscription_active_until: subscriptionActiveUntil(
-      data.subscription_active_until ?? data.subscriptionActiveUntil,
-    ),
+    subscription_active_until:
+      subscriptionActiveUntil(data.subscription_active_until) ??
+      subscriptionActiveUntil(data.subscriptionActiveUntil) ??
+      undefined,
     limit_reached: main.limit_reached === true || main.allowed === false,
     quota_recovered:
       main.allowed === true &&
@@ -381,11 +393,15 @@ export function mergeCodexQuotaRefresh(
     if (plan) updatePlan(next, plan);
     sync.plan_observed_at = startedAt;
   }
-  if (next.quota.subscription || usage.subscription_active_until !== null)
+  const subscriptionEnd = usage.subscription_active_until;
+  if (
+    subscriptionEnd !== undefined &&
+    (next.quota.subscription || subscriptionEnd !== null)
+  )
     next.quota.subscription = {
       tier_id: next.quota.subscription?.tier_id ?? null,
       tier_name: next.quota.subscription?.tier_name ?? null,
-      active_until: usage.subscription_active_until,
+      active_until: subscriptionEnd,
     };
   if (startedAt > sync.credits_observed_at) {
     next.quota.credits_balance = usage.credits_balance && {
