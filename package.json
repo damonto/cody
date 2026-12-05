@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.1",
-    "@electric-sql/pglite": "^0.5.17",
+    "@electric-sql/pglite": "^0.6.1",
     "@types/node": "24.19.2",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
