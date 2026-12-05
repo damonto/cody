@@ -59,7 +59,7 @@
     "@vercel/functions": "^3.12.0",
     "hono": "^4.13.23",
     "ioredis": "^6.1.0",
-    "jose": "^6.2.18",
+    "jose": "^6.2.19",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "websocket-driver": "0.8.0",
