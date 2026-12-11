@@ -22,7 +22,7 @@ await build({
   outExtension: { ".js": ".mjs" },
   bundle: true,
   platform: "node",
-  target: "node24",
+  target: "node26",
   format: "esm",
   external: ["cloudflare:*", "pg-native"],
   banner: {
@@ -52,7 +52,7 @@ if (target === "vercel") {
     path.join(functionRoot, ".vc-config.json"),
     JSON.stringify(
       {
-        runtime: "nodejs24.x",
+        runtime: "nodejs26.x",
         handler: "index.mjs",
         launcherType: "Nodejs",
         maxDuration,

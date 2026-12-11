@@ -14,7 +14,7 @@ OAuth discovery includes disabled and soft-deleted resources. Extra objects outs
 
 ## Prerequisites
 
-- Run Node.js 24+ and install this checkout's dependencies with `npm ci`.
+- Run Node.js 26+ and install this checkout's dependencies with `npm ci`.
 - For either Cloudflare endpoint, install the `sqlite3` command-line tool. It parses Wrangler's SQL export locally, preserving SQL literals and 64-bit integers without a custom SQL parser.
 - Use the same Cody release and apply each platform's existing database migrations. Deployments must have the transfer OAuth RPC methods; updating the local checkout does not update deployed Durable Objects.
 - Configure the same `CONFIG_ENCRYPTION_KEY` on both deployments and the CLI. OAuth ciphertext and encrypted database secrets are not rotated.

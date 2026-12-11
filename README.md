@@ -10,7 +10,7 @@ Keep your deployment’s encryption key safe and unchanged. Never commit it or f
 
 ## Choose a platform
 
-All platforms run the same gateway and console. Every build requires Node.js 24 or newer.
+All platforms run the same gateway and console. Every build requires Node.js 26 or newer.
 
 |                     | Cloudflare Workers | Node.js                        | Vercel                         |
 | ------------------- | ------------------ | ------------------------------ | ------------------------------ |
@@ -145,7 +145,7 @@ Behind a reverse proxy that terminates TLS, preserve the public `Host` header an
 
 You need a PostgreSQL or libSQL database and a Redis server that Vercel can reach. Place them near your function's region.
 
-1. Import the repository into Vercel. Select Node.js 24 and leave **Root Directory** empty.
+1. Import the repository into Vercel. Select Node.js 26 and leave **Root Directory** empty.
 2. Add the environment variables:
    - `CONFIG_ENCRYPTION_KEY`: generate with `openssl rand -base64 32`.
    - `DATABASE_URL`: your PostgreSQL or libSQL connection string.

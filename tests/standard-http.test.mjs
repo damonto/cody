@@ -53,28 +53,16 @@ for (const [encoding, encode] of [
       });
       response.end(wire);
     });
-    let decoded = true;
-    // Only zstd varies across supported Node 24 releases; other codecs must decode.
-    if (encoding === "zstd") {
-      const native = await fetch(url);
-      decoded = Buffer.from(await native.arrayBuffer()).equals(payload);
-    }
     const response = await fetchUpstream(new Request(url));
-    assert.deepEqual(
-      Buffer.from(await response.arrayBuffer()),
-      decoded ? payload : wire,
-    );
-    for (const [header, original] of [
-      ["content-encoding", encoding],
-      ["content-length", String(wire.length)],
-      ...digestHeaders.map((header) => [header, "stale"]),
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), payload);
+    for (const header of [
+      "content-encoding",
+      "content-length",
+      ...digestHeaders,
+      "connection",
+      "keep-alive",
+      "x-hop",
     ])
-      assert.equal(
-        response.headers.get(header),
-        decoded ? null : original,
-        header,
-      );
-    for (const header of ["connection", "keep-alive", "x-hop"])
       assert.equal(response.headers.get(header), null, header);
     assert.equal(response.headers.get("content-type"), "application/json");
     assert.equal(response.headers.get("x-upstream"), "preserved");

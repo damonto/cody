@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "dev:cloudflare": "node scripts/setup-local.mjs && concurrently --kill-others --names gateway,console \"wrangler dev --local --assets console/public\" \"npm run dev:console\"",
@@ -36,7 +36,7 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.3",
     "@electric-sql/pglite": "^0.6.3",
-    "@types/node": "24.19.5",
+    "@types/node": "26.6.12",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "concurrently": "^10.1.0",
