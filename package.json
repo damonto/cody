@@ -34,20 +34,20 @@
     "data:transfer": "node --env-file-if-exists=.env --import tsx scripts/transfer-data.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.10.3",
-    "@electric-sql/pglite": "^0.6.1",
-    "@types/node": "24.19.2",
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/node": "24.19.5",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "concurrently": "^10.1.0",
     "esbuild": "^0.28.2",
-    "oxlint": "^1.96.0",
+    "oxlint": "^1.97.0",
     "oxlint-tsgolint": "^7.0.2009",
     "prettier": "^3.10.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
-    "wrangler": "^4.171.0"
+    "wrangler": "^4.173.1"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
@@ -55,26 +55,21 @@
     "@js-temporal/polyfill": "^0.5.1",
     "@libsql/client": "^0.18.0",
     "@peculiar/x509": "3.1.0",
-    "@reclaimprotocol/tls": "0.1.5",
-    "@vercel/functions": "^3.12.1",
-    "hono": "^4.13.23",
+    "@reclaimprotocol/tls": "0.2.0",
+    "@vercel/functions": "^4.0.0",
+    "hono": "^5.0.1",
     "ioredis": "^6.1.1",
-    "jose": "^6.3.0",
+    "jose": "^6.3.1",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
-    "websocket-driver": "0.8.0",
-    "ws": "^8.23.1",
+    "websocket-driver": "0.8.3",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "workspaces": [
     "console"
   ],
   "overrides": {
-    "@reclaimprotocol/tls": {
-      "@peculiar/asn1-ecc": "3.0.0",
-      "@peculiar/asn1-schema": "3.0.0",
-      "@peculiar/x509": "$@peculiar/x509"
-    },
-    "sharp": "0.35.5"
+    "sharp": "0.35.6"
   }
 }
