@@ -206,10 +206,7 @@ export function calculateCost(
   if (usage.input_tokens === null || mode === "unknown") return result;
   const tierIndex = contextTierIndex(pricing, usage.input_tokens);
   const selected = serviceRates(pricing, tierIndex, mode);
-  if (!selected) {
-    if (mode === "fast") result.status = BillingStatus.Unpriced;
-    return result;
-  }
+  if (!selected) return result;
   const { rates: tier, multiplier } = selected;
   const charge =
     multiplier === undefined ? tokenCost : tokenCostCalculator(multiplier);

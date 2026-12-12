@@ -6,6 +6,7 @@ import { Calculator, History } from "lucide-react";
 import { useAppForm } from "@/lib/form";
 import { modelPriceSchema } from "../../../../src/billing/schema";
 import type { ModelPrice } from "../../../../src/billing/types";
+import { ProviderType } from "../../../../src/config/values";
 import { type PricingResources } from "@/lib/resources";
 import { ErrorNotice } from "@/components/common";
 import { FieldError } from "@/components/ui/field";
@@ -48,6 +49,7 @@ export function PriceForm({
   const [tab, setTab] = useState("rates");
   const provider = snapshot.providers.find((item) => item.id === providerId);
   if (!provider) throw new Error("Provider is missing from the configuration");
+  const allowsFastPricing = provider.type !== ProviderType.Claude;
   const price = snapshot.prices?.find(
     (entry) => entry.provider_id === providerId && entry.model === model,
   );
@@ -187,23 +189,19 @@ export function PriceForm({
                           upper bound is inclusive. Reasoning is already
                           included in the Output charge.
                         </div>
-                        <form.AppField name="pricing.fast_multiplier">
-                          {(field) => (
-                            <field.TextField
-                              label="Fast multiplier"
-                              placeholder="e.g. 2"
-                              hint="Multiplies Standard rates in every context tier. Leave blank to use separately configured Fast prices."
-                              emptyAsUndefined
-                            />
-                          )}
-                        </form.AppField>
-                        <PriceTiers
-                          form={form}
-                          providerType={provider.type}
-                          usesFastMultiplier={
-                            pricing.state.value.fast_multiplier !== undefined
-                          }
-                        />
+                        {allowsFastPricing && (
+                          <form.AppField name="pricing.fast_multiplier">
+                            {(field) => (
+                              <field.TextField
+                                label="Fast multiplier"
+                                placeholder="e.g. 2"
+                                hint="Multiplies Standard rates in every context tier. Leave blank to use Standard rates for Fast requests."
+                                emptyAsUndefined
+                              />
+                            )}
+                          </form.AppField>
+                        )}
+                        <PriceTiers form={form} providerType={provider.type} />
                         <FieldError errors={fieldErrors(pricing)} />
                       </>
                     )}
@@ -259,7 +257,13 @@ export function PriceForm({
                 context including cache tokens.
               </DialogDescription>
             </DialogHeader>
-            {trial && <PriceTrial price={trial} providerType={provider.type} />}
+            {trial && (
+              <PriceTrial
+                price={trial}
+                providerType={provider.type}
+                allowsFastPricing={allowsFastPricing}
+              />
+            )}
           </DialogContent>
         </Dialog>
       </CardContent>

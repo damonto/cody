@@ -300,12 +300,7 @@ test("Node creation and Vercel retrieval share durable background response owner
   const resources = { db, redis: new MemoryRedis(), close: async () => {} };
   const value = config();
   value.providers[0].supports_background_responses = true;
-  value.model_prices[0].pricing.tiers[0].fast = {
-    input: "6",
-    output: "30",
-    cache_read: "0.6",
-    cache_write: "7.50",
-  };
+  value.model_prices[0].pricing.fast_multiplier = "2";
   const store = new ControlStore(db, KEY);
   const saved = await store.save(value, 0, "tester");
   const node = await createRuntime({
@@ -372,9 +367,9 @@ test("Node creation and Vercel retrieval share durable background response owner
   assert.equal((await create.json()).status, "queued");
   const binding =
     await vercel.bindings.BACKGROUND_RESPONSE.getByName(id).read();
-  assert.equal(binding.usage.price.pricing.tiers[0].fast.input, "6");
+  assert.equal(binding.usage.price.pricing.fast_multiplier, "2");
   const revised = structuredClone(saved.config);
-  revised.model_prices[0].pricing.tiers[0].fast.input = "9";
+  revised.model_prices[0].pricing.fast_multiplier = "3";
   await store.save(revised, saved.version, "tester");
   const retrieve = () =>
     vercel.fetch(

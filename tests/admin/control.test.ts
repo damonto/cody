@@ -431,6 +431,23 @@ test("price and model settings resources update independently and address models
   const provider = view.config.providers[0];
   const modelId = provider.model_settings!["real-model"].id!;
   const pricing = view.config.model_prices![0].pricing!;
+  const removedRates = await call(`/model-prices/${modelId}`, "PUT", {
+    version: view.version,
+    pricing: {
+      ...pricing,
+      tiers: pricing.tiers.map((tier) => ({
+        ...tier,
+        fast: {
+          input: "6",
+          output: "30",
+          cache_read: "0.6",
+          cache_write: "7.5",
+        },
+      })),
+    },
+  });
+  expect(removedRates.status).toBe(400);
+  expect(await removedRates.text()).toContain("fast");
   const changed = { ...pricing, currency: "EUR", fast_multiplier: "2" };
   const savedPrice = await call(`/model-prices/${modelId}`, "PUT", {
     version: 1,

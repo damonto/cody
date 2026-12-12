@@ -50,7 +50,6 @@ export const tokenRatesSchema = z.strictObject({
 
 export const priceTierSchema = tokenRatesSchema.extend({
   up_to_input_tokens: tokenCountSchema.positive().nullable(),
-  fast: tokenRatesSchema.optional(),
 });
 
 const pricingSchema = z.strictObject({

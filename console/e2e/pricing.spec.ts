@@ -13,11 +13,13 @@ test("Fast multiplier is saved and previewed with the edited Standard rates", as
   const model = provider.models[0];
   const api = await mockApi(page, initial);
   await page.goto(`/console/pricing?provider=${provider.id}&model=${model}`);
-  await page.getByLabel("Fast multiplier").fill("2");
-  await page.getByLabel("Input", { exact: true }).first().fill("9");
+  const multiplier = page.getByLabel("Fast multiplier");
+  await expect(multiplier).toHaveValue("");
   await expect(
     page.getByRole("button", { name: "Configure Fast prices" }),
   ).toHaveCount(0);
+  await multiplier.fill("2");
+  await page.getByLabel("Input", { exact: true }).first().fill("9");
   await page
     .getByRole("button", { name: "Save model price", exact: true })
     .click();
@@ -26,7 +28,6 @@ test("Fast multiplier is saved and previewed with the edited Standard rates", as
     .toBe("2");
   const pricing = api.current().config.model_prices![0].pricing!;
   expect(pricing.tiers[0].input).toBe("9");
-  expect(pricing.tiers.some((tier) => tier.fast)).toBe(false);
   await page.reload();
   await expect(page.getByLabel("Fast multiplier")).toHaveValue("2");
   const preview = page.waitForRequest(
@@ -40,6 +41,14 @@ test("Fast multiplier is saved and previewed with the edited Standard rates", as
     service_tier: "fast",
     price: { pricing },
   });
+  await page.keyboard.press("Escape");
+  await multiplier.clear();
+  await page
+    .getByRole("button", { name: "Save model price", exact: true })
+    .click();
+  await expect
+    .poll(() => api.current().config.model_prices?.[0].pricing?.fast_multiplier)
+    .toBeUndefined();
 });
 
 for (const format of ["openai", "anthropic"] as const) {
@@ -57,12 +66,16 @@ for (const format of ["openai", "anthropic"] as const) {
       model: "native-model",
       pricing: {
         ...template,
+        fast_multiplier: "2",
         tiers: [template.tiers[0], { ...template.tiers[1] }],
       },
     });
     const mock = await mockApi(page, initial);
     await page.goto(
       `/console/pricing?provider=${native.id}&model=native-model`,
+    );
+    await expect(page.getByLabel("Fast multiplier")).toHaveCount(
+      format === "openai" ? 1 : 0,
     );
     const group = format === "openai" ? "OpenAI" : "Claude";
     const short = format === "openai" ? "30 minutes" : "5 minutes";
@@ -137,6 +150,9 @@ for (const format of ["openai", "anthropic"] as const) {
       .getByRole("button", { name: "Test pricing", exact: true })
       .click();
     const dialog = page.getByRole("dialog");
+    await expect(dialog.getByLabel("Use Fast prices")).toHaveCount(
+      format === "openai" ? 1 : 0,
+    );
     await expect(
       dialog.getByLabel(`Cache write · ${short}`, { exact: true }),
     ).toBeVisible();

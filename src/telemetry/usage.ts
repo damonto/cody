@@ -9,7 +9,6 @@ import {
 import { validCacheWriteUsage } from "../billing/cache-usage.ts";
 import {
   contextTierIndex,
-  serviceRates,
   type ServicePricing,
 } from "../billing/service-pricing.ts";
 
@@ -209,6 +208,7 @@ export class UsageAccumulator {
       if (
         inputTokens !== null &&
         pricing &&
+        mode !== "unknown" &&
         tokens.cache_read_tokens !== null &&
         input &&
         !Object.hasOwn(input, "cache_write_tokens") &&
@@ -216,12 +216,8 @@ export class UsageAccumulator {
       ) {
         // Compatible providers can omit writes when they have no separate
         // charge. A priced write or an explicit invalid counter stays unknown.
-        const selected = serviceRates(
-          pricing,
-          contextTierIndex(pricing, inputTokens),
-          mode,
-        );
-        const rates = selected?.rates;
+        // A positive Fast multiplier leaves the set of zero rates unchanged.
+        const rates = pricing.tiers[contextTierIndex(pricing, inputTokens)];
         if (
           rates &&
           [

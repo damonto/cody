@@ -96,13 +96,6 @@ test("Fast multiplier scales the selected Standard rates before charge rounding"
   assert.equal(calculateCost(short, price, null, "fast").input_nano, 3);
   assert.equal(calculateCost(short, price, null, "standard").input_nano, 2);
 
-  price.pricing.tiers[0].fast = {
-    input: "1",
-    output: "2",
-    cache_read: "3",
-    cache_write: "4",
-  };
-  assert.equal(calculateCost(short, price, null, "fast").input_nano, 3);
   assert.equal(servicePricing(price.pricing, undefined, undefined), "unknown");
   assert.equal(servicePricing(price.pricing, "fast", "default"), "standard");
   assert.equal(servicePricing(price.pricing, undefined, "priority"), "fast");
@@ -110,10 +103,17 @@ test("Fast multiplier scales the selected Standard rates before charge rounding"
   const long = calculateCost(openai().tokens, price, null, "fast");
   assert.equal(long.tier_index, 1);
   assert.equal(long.total_nano, 1_071_000_000);
-  delete price.pricing.fast_multiplier;
-  assert.equal(calculateCost(short, price, null, "fast").input_nano, 2_000_000);
+});
+
+test("Fast requests without a multiplier use the full Standard price breakdown", () => {
+  const usage = openai().tokens;
+  const standard = calculateCost(usage, policy);
+  for (const observed of ["fast", "priority", "default", "auto", undefined]) {
+    const mode = servicePricing(policy.pricing, "fast", observed);
+    assert.deepEqual(calculateCost(usage, policy, null, mode), standard);
+  }
   assert.equal(
-    calculateCost(openai().tokens, price, null, "fast").status,
+    calculateCost(usage, undefined, null, "fast").status,
     "unpriced",
   );
 });

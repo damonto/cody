@@ -3,7 +3,6 @@ import { useMutation } from "@tanstack/react-query";
 import { Calculator } from "lucide-react";
 import { useAppForm } from "@/lib/form";
 import { previewSchema } from "../../../../src/admin/schema";
-import { hasFastPricing } from "../../../../src/billing/service-pricing";
 import type { ModelPrice } from "../../../../src/billing/types";
 import { read, rpc } from "@/lib/api";
 import { money } from "@/lib/format";
@@ -57,9 +56,11 @@ function initialTrialUsage(
 export function PriceTrial({
   price,
   providerType,
+  allowsFastPricing,
 }: {
   price: ModelPrice;
   providerType: ProviderType;
+  allowsFastPricing: boolean;
 }) {
   const formats = pricingDurationFormats(providerType, price.pricing?.tiers);
   const initialFormat = initialPricingDurationFormat(
@@ -101,7 +102,7 @@ export function PriceTrial({
         void form.handleSubmit();
       }}
     >
-      {hasFastPricing(price.pricing) && (
+      {allowsFastPricing && price.pricing?.fast_multiplier !== undefined && (
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"

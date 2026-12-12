@@ -476,14 +476,16 @@ function RequestDetail({ id, timeZone }: { id: string; timeZone?: string }) {
               ["Configuration revision", item.config_revision ?? "—"],
             ]}
           />
-          <AppliedRates
-            version={item.billing.price_version}
-            tierIndex={item.billing.tier_index}
-            protocol={item.protocol}
-            requestedTier={observation?.request.service_tier}
-            observedTier={observation?.response.service_tier}
-            hasRetries={item.attempts.length > 1}
-          />
+          {item.billing.price_version && item.billing.tier_index !== null && (
+            <AppliedRates
+              version={item.billing.price_version}
+              tierIndex={item.billing.tier_index}
+              protocol={item.protocol}
+              requestedTier={observation?.request.service_tier}
+              observedTier={observation?.response.service_tier}
+              hasRetries={item.attempts.length > 1}
+            />
+          )}
           <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
             Prices are snapshotted per provider and model. Editing prices does
             not recalculate historical requests. Each retry is priced
@@ -660,8 +662,8 @@ function AppliedRates({
   observedTier,
   hasRetries,
 }: {
-  version: string | null;
-  tierIndex: number | null;
+  version: string;
+  tierIndex: number;
   protocol: UsageEvent["protocol"];
   requestedTier: string | undefined;
   observedTier: string | undefined;
@@ -672,14 +674,12 @@ function AppliedRates({
     queryFn: ({ signal }) =>
       read(
         rpc.pricing.version.$get(
-          { query: { id: version ?? "" } },
+          { query: { id: version } },
           { init: { signal } },
         ),
       ),
-    enabled: !!version,
     staleTime: Infinity,
   });
-  if (!version) return null;
   if (price.isPending) return <Loading />;
   if (price.error) return <ErrorNotice error={price.error} />;
   const pricing = price.data.price.pricing;

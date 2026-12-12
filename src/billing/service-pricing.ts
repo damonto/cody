@@ -2,14 +2,6 @@ import type { ModelPricing, TokenRates } from "./types.ts";
 
 export type ServicePricing = "standard" | "fast" | "unknown";
 
-export function hasFastPricing(pricing: ModelPricing | undefined): boolean {
-  if (!pricing) return false;
-  return (
-    pricing.fast_multiplier !== undefined ||
-    pricing.tiers.some((tier) => tier.fast !== undefined)
-  );
-}
-
 function explicitTier(tier: string | undefined): ServicePricing | undefined {
   switch (tier) {
     case "fast":
@@ -33,8 +25,10 @@ export function servicePricing(
 ): ServicePricing {
   const effective = explicitTier(observed);
   if (effective) return effective;
-  const intent = explicitTier(requested);
-  if (intent === "fast" || intent === "unknown" || hasFastPricing(pricing))
+  if (
+    explicitTier(requested) === "unknown" ||
+    pricing?.fast_multiplier !== undefined
+  )
     return "unknown";
   return "standard";
 }
@@ -57,15 +51,13 @@ interface ServiceRates {
 
 export function serviceRates(
   pricing: ModelPricing | undefined,
-  tierIndex: number | null,
+  tierIndex: number,
   mode: ServicePricing,
 ): ServiceRates | undefined {
-  if (!pricing || tierIndex === null || mode === "unknown") return undefined;
+  if (!pricing || mode === "unknown") return undefined;
   const tier = pricing.tiers[tierIndex];
   if (!tier) return undefined;
-  if (mode === "standard") return { rates: tier };
-  if (pricing.fast_multiplier !== undefined)
+  if (mode === "fast" && pricing.fast_multiplier !== undefined)
     return { rates: tier, multiplier: pricing.fast_multiplier };
-  if (tier.fast) return { rates: tier.fast };
-  return undefined;
+  return { rates: tier };
 }
