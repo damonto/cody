@@ -1,67 +1,31 @@
 {
   "models": [
     {
-      "id": "claude-fable-5-2",
-      "display_name": "Fable 5.2",
-      "description": "Next-generation intelligence for long-running agents",
-      "priority": 401,
+      "id": "gpt-6.3-astra",
+      "display_name": "GPT-6.3-Astra",
+      "description": "Our most capable and intuitive model.",
+      "priority": 1,
       "input_modalities": [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
-      "context_window": 1000000,
-      "max_context_window": 1000000,
+      "context_window": 272000,
+      "max_context_window": 872000,
       "supported_reasoning_levels": [
         "low",
         "medium",
         "high",
         "xhigh",
-        "max"
-      ]
-    },
-    {
-      "id": "claude-opus-5-5",
-      "display_name": "Opus 5.5",
-      "description": "For complex agentic coding and enterprise work",
-      "priority": 402,
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "context_window": 1000000,
-      "max_context_window": 1000000,
-      "supported_reasoning_levels": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ]
-    },
-    {
-      "id": "claude-sonnet-5-5",
-      "display_name": "Sonnet 5.5",
-      "description": "The best combination of speed and intelligence",
-      "priority": 403,
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "context_window": 1000000,
-      "max_context_window": 1000000,
-      "supported_reasoning_levels": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
+        "max",
+        "ultra"
       ]
     },
     {
       "id": "gpt-6.2-sol",
       "display_name": "GPT-6.2-Sol",
       "description": "Fast, go-to model for coding and everyday work.",
-      "priority": 1,
+      "priority": 2,
       "input_modalities": [
         "text",
         "image"
@@ -80,8 +44,8 @@
     {
       "id": "gpt-6.2-astra",
       "display_name": "GPT-6.2-Astra",
-      "description": "Our most capable model for complex coding and professional work.",
-      "priority": 2,
+      "description": "Previous generation model for complex coding and professional.",
+      "priority": 3,
       "input_modalities": [
         "text",
         "image"
@@ -101,7 +65,7 @@
       "id": "gpt-6-astra",
       "display_name": "GPT-6-Astra",
       "description": "Previous generation model for complex coding and professional work.",
-      "priority": 5,
+      "priority": 4,
       "input_modalities": [
         "text",
         "image"
@@ -121,7 +85,7 @@
       "id": "gpt-6.1-sol",
       "display_name": "GPT-6.1-Sol",
       "description": "Previous generation model for coding and everyday work.",
-      "priority": 4,
+      "priority": 5,
       "input_modalities": [
         "text",
         "image"
@@ -141,7 +105,7 @@
       "id": "gpt-6.1-terra",
       "display_name": "GPT-6.1 Terra",
       "description": "Efficient model that excels at visual understanding and computer use.",
-      "priority": 3,
+      "priority": 6,
       "input_modalities": [
         "text",
         "image"
@@ -161,7 +125,7 @@
       "id": "gpt-6-sol",
       "display_name": "GPT-6-Sol",
       "description": "Legacy model for coding and everyday work.",
-      "priority": 6,
+      "priority": 7,
       "input_modalities": [
         "text",
         "image"
@@ -181,7 +145,7 @@
       "id": "gpt-6-luna",
       "display_name": "GPT-6-Luna",
       "description": "Fast and affordable model for easier tasks.",
-      "priority": 7,
+      "priority": 8,
       "input_modalities": [
         "text",
         "image"
@@ -232,8 +196,8 @@
     {
       "id": "glm-5.4",
       "display_name": "GLM-5.4",
-      "description": "Flagship model, excels at coding and long-horizon tasks",
-      "priority": 301,
+      "description": "Flagship model, excels at coding and long-horizon tasks.",
+      "priority": 201,
       "input_modalities": [
         "text",
         "image"
@@ -250,7 +214,7 @@
       "id": "glm-5.3-flash",
       "display_name": "GLM-5.3-Flash",
       "description": "Lightweight flagship model, premium quality, instant response.",
-      "priority": 302,
+      "priority": 202,
       "input_modalities": [
         "text"
       ],
@@ -266,7 +230,7 @@
       "id": "gemini-4-carbon",
       "display_name": "Gemini 4 Carbon",
       "description": "Frontier performance in long-horizon agentic workflows across complex knowledge work, engineering, cybersecurity and scientific reasoning.",
-      "priority": 400,
+      "priority": 301,
       "input_modalities": [
         "text",
         "image"
@@ -284,7 +248,7 @@
       "id": "gemini-4-neon",
       "display_name": "Gemini 4 Neon",
       "description": "Built for complex coding, analytical reasoning, and production-grade enterprise workflows.",
-      "priority": 401,
+      "priority": 302,
       "input_modalities": [
         "text",
         "image"
@@ -302,7 +266,7 @@
       "id": "gemini-4-hydrogen",
       "display_name": "Gemini 4 Hydrogen",
       "description": "Built for speed and efficiency in everyday coding and agentic workflows.",
-      "priority": 402,
+      "priority": 303,
       "input_modalities": [
         "text",
         "image"
@@ -314,6 +278,63 @@
         "medium",
         "high",
         "xhigh"
+      ]
+    },
+    {
+      "id": "claude-fable-5-2",
+      "display_name": "Fable 5.2",
+      "description": "Next-generation intelligence for long-running agents.",
+      "priority": 401,
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "context_window": 1000000,
+      "max_context_window": 1000000,
+      "supported_reasoning_levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "claude-opus-5-5",
+      "display_name": "Opus 5.5",
+      "description": "For complex agentic coding and enterprise work.",
+      "priority": 402,
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "context_window": 1000000,
+      "max_context_window": 1000000,
+      "supported_reasoning_levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "display_name": "Sonnet 5.5",
+      "description": "The best combination of speed and intelligence.",
+      "priority": 403,
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "context_window": 1000000,
+      "max_context_window": 1000000,
+      "supported_reasoning_levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
       ]
     }
   ]
