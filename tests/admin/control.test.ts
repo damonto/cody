@@ -31,7 +31,12 @@ function call(
   value?: unknown,
   headers: Record<string, string> = {},
 ) {
-  if (value && typeof value === "object" && method !== "GET")
+  if (
+    value &&
+    typeof value === "object" &&
+    method !== "GET" &&
+    path !== "/pricing/preview"
+  )
     value = { operation_id: crypto.randomUUID(), ...value };
   if (path.endsWith("/reveal") && value && typeof value === "object") {
     const { operation_id: _operation, ...input } = value as {
@@ -426,7 +431,7 @@ test("price and model settings resources update independently and address models
   const provider = view.config.providers[0];
   const modelId = provider.model_settings!["real-model"].id!;
   const pricing = view.config.model_prices![0].pricing!;
-  const changed = { ...pricing, currency: "EUR" };
+  const changed = { ...pricing, currency: "EUR", fast_multiplier: "2" };
   const savedPrice = await call(`/model-prices/${modelId}`, "PUT", {
     version: 1,
     pricing: changed,
@@ -439,10 +444,27 @@ test("price and model settings resources update independently and address models
   ).item;
   expect(savedItem).toEqual(readItem);
   expect(savedItem).not.toHaveProperty("version_id");
-  expect(
-    z.uuid().safeParse((await store().current()).model_prices![0].version_id)
-      .success,
-  ).toBe(true);
+  const compiledPrice = (await store().current()).model_prices![0];
+  expect(z.uuid().safeParse(compiledPrice.version_id).success).toBe(true);
+  expect(compiledPrice.pricing).toEqual(changed);
+  const version = await call(`/pricing/version?id=${compiledPrice.version_id}`);
+  expect(version.status).toBe(200);
+  expect(await version.json()).toMatchObject({ price: { pricing: changed } });
+  const preview = await call("/pricing/preview", "POST", {
+    price: compiledPrice,
+    service_tier: "fast",
+    usage: {
+      input_tokens: 1000,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+    },
+  });
+  expect(preview.status).toBe(200);
+  expect(await preview.json()).toMatchObject({
+    status: "complete",
+    input_nano: Number(changed.tiers[0].input) * 2_000_000,
+  });
   expect(
     (await store().current()).providers[0].model_settings!["real-model"]
       .context_window,

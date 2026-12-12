@@ -57,6 +57,9 @@ const pricingSchema = z.strictObject({
   currency: z
     .string()
     .regex(/^[A-Z]{3}$/, "Use a three-letter uppercase currency code"),
+  fast_multiplier: rateSchema
+    .refine((value) => /[1-9]/.test(value), "Enter a positive Fast multiplier")
+    .optional(),
   tiers: z
     .array(priceTierSchema)
     .min(1)

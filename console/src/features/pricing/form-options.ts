@@ -1,10 +1,6 @@
 import type { z } from "zod";
 import { formOptions } from "@tanstack/react-form";
-import {
-  modelPriceSchema,
-  rateSchema,
-  tokenRatesSchema,
-} from "../../../../src/billing/schema";
+import { modelPriceSchema } from "../../../../src/billing/schema";
 import type { PriceTier, TokenRates } from "../../../../src/billing/types";
 
 export const tokenRateFields = [
@@ -21,31 +17,6 @@ export const tokenRateFields = [
   ["cache_write_5m", "5-minute cache write"],
   ["cache_write_1h", "1-hour cache write"],
 ] as const satisfies readonly (readonly [keyof TokenRates, string])[];
-
-function micros(value: string): bigint {
-  const [whole = "0", fraction = ""] = rateSchema.parse(value).split(".");
-  return BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
-}
-
-export function fastRatesFromMultiplier(
-  tier: PriceTier,
-  multiplier: string,
-): TokenRates {
-  const factor = micros(multiplier);
-  if (factor <= 0n) throw new Error("Enter a positive Fast multiplier");
-  const rates: Partial<TokenRates> = {};
-  for (const [field] of tokenRateFields) {
-    const rate = tier[field];
-    if (rate !== undefined) {
-      const scaled = (micros(rate) * factor + 500_000n) / 1_000_000n;
-      const fraction = String(scaled % 1_000_000n)
-        .padStart(6, "0")
-        .replace(/0+$/, "");
-      rates[field] = `${scaled / 1_000_000n}${fraction ? `.${fraction}` : ""}`;
-    }
-  }
-  return tokenRatesSchema.parse(rates);
-}
 
 export const emptyTier = (): PriceTier => ({
   up_to_input_tokens: null,

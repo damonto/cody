@@ -13,11 +13,8 @@ import { UsageStatus, BillingStatus } from "../billing/values.ts";
 import { ApiProtocol } from "../gateway/protocol-values.ts";
 import type { TerminalRequestOutcome } from "./values.ts";
 
-import {
-  calculateCost,
-  emptyCost,
-  servicePricing,
-} from "../billing/calculate.ts";
+import { calculateCost, emptyCost } from "../billing/calculate.ts";
+import { servicePricing } from "../billing/service-pricing.ts";
 import {
   USAGE_FIELDS,
   IMAGE_USAGE_FIELDS,
@@ -261,12 +258,16 @@ export class RequestMeter {
     this.wrapped = true;
   }
 
-  private pricingMode(
-    requested = this.data.upstream_observation?.request.service_tier,
-    observed = this.data.upstream_observation?.response.service_tier,
-  ) {
+  private pricingMode(attempt?: AttemptRecord) {
     if (this.options.protocol !== ApiProtocol.Openai) return "standard";
-    return servicePricing(this.price, requested, observed);
+    const observation = this.data.upstream_observation;
+    return servicePricing(
+      this.price?.pricing,
+      attempt
+        ? attempt.requested_service_tier
+        : observation?.request.service_tier,
+      attempt ? attempt.service_tier : observation?.response.service_tier,
+    );
   }
 
   configure(config: GatewayConfig): void {
@@ -564,14 +565,7 @@ export class RequestMeter {
           this.options.endpoint,
         );
         previousUsage.add(attempt.usage.raw);
-        const attemptMode =
-          this.options.protocol === ApiProtocol.Openai
-            ? servicePricing(
-                this.price,
-                attempt.requested_service_tier,
-                attempt.service_tier,
-              )
-            : "standard";
+        const attemptMode = this.pricingMode(attempt);
         attempt.usage = previousUsage.snapshot(this.price, attemptMode);
         attempt.billing =
           attempt.usage.status === UsageStatus.Invalid

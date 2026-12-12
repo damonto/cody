@@ -2,60 +2,48 @@ import { validImageUsage, uncachedImageTokens } from "./image-usage.ts";
 import { BillingStatus } from "./values.ts";
 import { CACHE_WRITE_DURATIONS } from "../shared/cache-durations.ts";
 import { observedCacheDurations, validCacheWriteUsage } from "./cache-usage.ts";
-
 import { parseRate } from "./config.ts";
+import {
+  contextTierIndex,
+  serviceRates,
+  type ServicePricing,
+} from "./service-pricing.ts";
 import type {
   CostBreakdown,
   ModelPrice,
   TokenUsage,
-  PriceTier,
   TokenRates,
 } from "./types.ts";
 
-export type ServicePricing = "standard" | "fast" | "unknown";
+const DECIMAL_SCALE = 1_000_000n;
+// Two six-place decimals, then currency per million tokens to nanounits.
+const NANOUNIT_DIVISOR = DECIMAL_SCALE * 1_000n;
 
-export function servicePricing(
-  price: ModelPrice | undefined,
-  requested: string | undefined,
-  observed: string | undefined,
-): ServicePricing {
-  if (observed === "priority" || observed === "fast") return "fast";
-  if (observed === "default" || observed === "standard") return "standard";
-  if (
-    (!observed || observed === "auto") &&
-    (requested === "priority" ||
-      requested === "fast" ||
-      price?.pricing?.tiers.some((tier) => tier.fast))
-  )
-    return "unknown";
-  return "standard";
+function fixedDecimal(value: string): bigint {
+  const [whole = "0", fraction = ""] = parseRate(value).split(".");
+  return BigInt(whole) * DECIMAL_SCALE + BigInt(fraction.padEnd(6, "0"));
 }
 
-export function serviceRates(
-  tier: PriceTier | undefined,
-  mode: ServicePricing,
-): TokenRates | undefined {
-  if (mode === "unknown") return undefined;
-  return mode === "fast" ? tier?.fast : tier;
+// Round half-up once per charge, after applying the factor and token count.
+function tokenCostCalculator(multiplier?: string) {
+  const factor =
+    multiplier === undefined ? DECIMAL_SCALE : fixedDecimal(multiplier);
+  function charge(tokens: number, rate: string): number;
+  function charge(tokens: number | null, rate: string): number | null;
+  function charge(tokens: number | null, rate: string): number | null {
+    if (tokens === null) return null;
+    if (!Number.isSafeInteger(tokens) || tokens < 0)
+      throw new Error("Invalid token count");
+    const numerator = BigInt(tokens) * fixedDecimal(rate) * factor;
+    const nanos = (numerator + NANOUNIT_DIVISOR / 2n) / NANOUNIT_DIVISOR;
+    if (nanos > BigInt(Number.MAX_SAFE_INTEGER))
+      throw new Error("Cost exceeds supported monetary precision");
+    return Number(nanos);
+  }
+  return charge;
 }
 
-// Prices are decimal currency units per million tokens. Monetary results are
-// integer nanounits, rounded half-up once per charge, never binary float sums.
-export function tokenCost(tokens: number, rate: string): number;
-export function tokenCost(tokens: number | null, rate: string): number | null;
-export function tokenCost(tokens: number | null, rate: string): number | null {
-  if (tokens === null) return null;
-  if (!Number.isSafeInteger(tokens) || tokens < 0)
-    throw new Error("Invalid token count");
-  parseRate(rate);
-  const [whole = "0", fraction = ""] = rate.split(".");
-  const microRate =
-    BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
-  const nanos = (BigInt(tokens) * microRate + 500n) / 1_000n;
-  if (nanos > BigInt(Number.MAX_SAFE_INTEGER))
-    throw new Error("Cost exceeds supported monetary precision");
-  return Number(nanos);
-}
+export const tokenCost = tokenCostCalculator();
 
 interface TokenCharge {
   standard: number | null;
@@ -67,17 +55,18 @@ function splitTokenCost(
   image: number | null,
   rate: string,
   imageRate: string | undefined,
+  charge: typeof tokenCost,
 ): TokenCharge {
   // Inherited rates retain the single legacy charge and its rounding.
   if (imageRate === undefined)
-    return { standard: tokenCost(total, rate), image: 0 };
+    return { standard: charge(total, rate), image: 0 };
   if (total === 0 && image === null) image = 0;
   if (total !== null && image !== null && image > total)
     throw new Error("Image tokens exceed total");
   return {
     standard:
-      total !== null && image !== null ? tokenCost(total - image, rate) : null,
-    image: tokenCost(image, imageRate),
+      total !== null && image !== null ? charge(total - image, rate) : null,
+    image: charge(image, imageRate),
   };
 }
 
@@ -105,19 +94,24 @@ function ordinaryCacheWriteCost(
   total: number | null,
   rate: string,
   charges: readonly CacheWriteCharge[] | undefined,
+  charge: typeof tokenCost,
 ): number | null {
   if (total === 0) return 0;
-  if (!charges) return tokenCost(total, rate);
+  if (!charges) return charge(total, rate);
   if (total === null) return null;
   let cost = 0;
-  for (const charge of charges) {
-    if (charge.tokens === null) return null;
-    cost += tokenCost(charge.tokens, charge.rate);
+  for (const entry of charges) {
+    if (entry.tokens === null) return null;
+    cost += charge(entry.tokens, entry.rate);
   }
   return cost;
 }
 
-function cacheWriteCost(usage: TokenUsage, tier: TokenRates): TokenCharge {
+function cacheWriteCost(
+  usage: TokenUsage,
+  tier: TokenRates,
+  charge: typeof tokenCost,
+): TokenCharge {
   const total = usage.cache_write_tokens;
   const charges = cacheWriteDurationCharges(usage, tier);
   const image =
@@ -125,24 +119,36 @@ function cacheWriteCost(usage: TokenUsage, tier: TokenRates): TokenCharge {
     (total === 0 || usage.image_input_tokens === 0 ? 0 : null);
   if (tier.image_cache_write === undefined || image === 0)
     return {
-      standard: ordinaryCacheWriteCost(total, tier.cache_write, charges),
+      standard: ordinaryCacheWriteCost(
+        total,
+        tier.cache_write,
+        charges,
+        charge,
+      ),
       image: 0,
     };
   if (total !== null && image === total)
-    return { standard: 0, image: tokenCost(image, tier.image_cache_write) };
+    return { standard: 0, image: charge(image, tier.image_cache_write) };
   if (!charges)
     return splitTokenCost(
       total,
       image,
       tier.cache_write,
       tier.image_cache_write,
+      charge,
     );
   const [first, ...remaining] = charges;
   if (
     first &&
     remaining.every(({ rate }) => Number(rate) === Number(first.rate))
   )
-    return splitTokenCost(total, image, first.rate, tier.image_cache_write);
+    return splitTokenCost(
+      total,
+      image,
+      first.rate,
+      tier.image_cache_write,
+      charge,
+    );
   if (total !== null && charges.every(({ tokens }) => tokens !== null)) {
     const nonzero = charges.filter(({ tokens }) => tokens !== 0);
     const duration = nonzero.length === 1 ? nonzero[0] : undefined;
@@ -152,10 +158,11 @@ function cacheWriteCost(usage: TokenUsage, tier: TokenRates): TokenCharge {
         image,
         duration.rate,
         tier.image_cache_write,
+        charge,
       );
   }
   // A mixed-duration write total does not reveal the duration of its text tokens.
-  return { standard: null, image: tokenCost(image, tier.image_cache_write) };
+  return { standard: null, image: charge(image, tier.image_cache_write) };
 }
 
 export function emptyCost(
@@ -193,33 +200,33 @@ export function calculateCost(
   );
   result.price_version = version;
   result.context_tokens = usage.input_tokens;
-  if (!price?.pricing) return result;
-  const { currency, tiers } = price.pricing;
-  result.currency = currency;
+  const pricing = price?.pricing;
+  if (!pricing) return result;
+  result.currency = pricing.currency;
   if (usage.input_tokens === null || mode === "unknown") return result;
-  const contextTokens = usage.input_tokens;
-  const tierIndex = tiers.findIndex(
-    (tier) =>
-      tier.up_to_input_tokens === null ||
-      contextTokens <= tier.up_to_input_tokens,
-  );
-  const tier = serviceRates(tiers[tierIndex], mode);
-  if (!tier) {
+  const tierIndex = contextTierIndex(pricing, usage.input_tokens);
+  const selected = serviceRates(pricing, tierIndex, mode);
+  if (!selected) {
     if (mode === "fast") result.status = BillingStatus.Unpriced;
     return result;
   }
+  const { rates: tier, multiplier } = selected;
+  const charge =
+    multiplier === undefined ? tokenCost : tokenCostCalculator(multiplier);
   result.tier_index = tierIndex;
   const input = splitTokenCost(
     usage.uncached_input_tokens,
     uncachedImageTokens(usage),
     tier.input,
     tier.image_input,
+    charge,
   );
   const output = splitTokenCost(
     usage.output_tokens,
     usage.image_output_tokens,
     tier.output,
     tier.image_output,
+    charge,
   );
   const cacheRead = splitTokenCost(
     usage.cache_read_tokens,
@@ -227,6 +234,7 @@ export function calculateCost(
       (usage.image_input_tokens === 0 ? 0 : null),
     tier.cache_read,
     tier.image_cache_read,
+    charge,
   );
   result.input_nano = input.standard;
   result.image_input_nano = input.image;
@@ -234,7 +242,7 @@ export function calculateCost(
   result.image_output_nano = output.image;
   result.cache_read_nano = cacheRead.standard;
   result.image_cache_read_nano = cacheRead.image;
-  const cacheWrite = cacheWriteCost(usage, tier);
+  const cacheWrite = cacheWriteCost(usage, tier, charge);
   result.cache_write_nano = cacheWrite.standard;
   result.image_cache_write_nano = cacheWrite.image;
   const parts = [

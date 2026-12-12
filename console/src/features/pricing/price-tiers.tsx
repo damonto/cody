@@ -1,74 +1,28 @@
 import { withForm } from "@/lib/form";
-import { useState } from "react";
 import { fieldErrors } from "@/lib/form-errors";
 import { number } from "@/lib/format";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { FieldError } from "@/components/ui/field";
-import {
-  fastRatesFromMultiplier,
-  priceFormOptions,
-  tokenRateFields,
-} from "./form-options";
-import { Input } from "@/components/ui/input";
+import { priceFormOptions, tokenRateFields } from "./form-options";
 import { CACHE_WRITE_DURATION_GROUPS } from "../../../../src/shared/cache-durations.ts";
 import { pricingDurationFormats } from "./cache-durations";
 import type { ProviderType } from "../../../../src/config/values.ts";
 
-const durationProps: { providerType: ProviderType } = {
+const tierProps: { providerType: ProviderType; usesFastMultiplier: boolean } = {
   providerType: "ai_gateway",
+  usesFastMultiplier: false,
 };
 
 export const PriceTiers = withForm({
   ...priceFormOptions,
-  props: durationProps,
-  render: function PriceTiers({ form, providerType }) {
-    const [multiplier, setMultiplier] = useState("2");
-    const [scaleError, setScaleError] = useState<string>();
+  props: tierProps,
+  render: function PriceTiers({ form, providerType, usesFastMultiplier }) {
     return (
       <form.AppField name="pricing.tiers" mode="array">
         {(tiers) => (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="space-y-1 text-sm">
-                <span>Fast multiplier</span>
-                <Input
-                  value={multiplier}
-                  inputMode="decimal"
-                  onChange={(event) => {
-                    setMultiplier(event.target.value);
-                    setScaleError(undefined);
-                  }}
-                />
-              </label>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  try {
-                    tiers.handleChange(
-                      (tiers.state.value ?? []).map((tier) => ({
-                        ...tier,
-                        fast: fastRatesFromMultiplier(tier, multiplier),
-                      })),
-                    );
-                    setScaleError(undefined);
-                  } catch {
-                    setScaleError(
-                      "Enter valid standard prices and a positive multiplier within the supported price range.",
-                    );
-                  }
-                }}
-              >
-                Apply Fast multiplier to all tiers
-              </Button>
-            </div>
-            {scaleError && (
-              <p role="alert" className="text-sm text-destructive">
-                {scaleError}
-              </p>
-            )}
             {(tiers.state.value ?? []).map((tier, index) => (
               <div key={index} className="space-y-4 rounded-lg border p-4">
                 <div className="flex items-center justify-between gap-3">
@@ -199,49 +153,56 @@ export const PriceTiers = withForm({
                     </p>
                   </details>
                 ))}
-                <div className="space-y-3 border-t pt-3">
-                  <form.AppField name={`pricing.tiers[${index}].fast`}>
-                    {(field) => (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() =>
-                          field.handleChange(
-                            tier.fast
-                              ? undefined
-                              : {
-                                  input: "",
-                                  output: "",
-                                  cache_write: "",
-                                  cache_read: "",
-                                },
-                          )
-                        }
-                      >
-                        {tier.fast
-                          ? "Remove Fast prices"
-                          : "Configure Fast prices"}
-                      </Button>
+                {(!usesFastMultiplier || tier.fast) && (
+                  <div className="space-y-3 border-t pt-3">
+                    {usesFastMultiplier && (
+                      <p className="text-xs text-muted-foreground">
+                        These Fast prices apply when the multiplier is blank.
+                      </p>
                     )}
-                  </form.AppField>
-                  {tier.fast && (
-                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                      {tokenRateFields.map(([key, title], fieldIndex) => (
-                        <form.AppField
-                          key={key}
-                          name={`pricing.tiers[${index}].fast.${key}`}
+                    <form.AppField name={`pricing.tiers[${index}].fast`}>
+                      {(field) => (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() =>
+                            field.handleChange(
+                              tier.fast
+                                ? undefined
+                                : {
+                                    input: "",
+                                    output: "",
+                                    cache_write: "",
+                                    cache_read: "",
+                                  },
+                            )
+                          }
                         >
-                          {(field) => (
-                            <field.TextField
-                              label={`Fast ${title.toLowerCase()}`}
-                              emptyAsUndefined={fieldIndex >= 4}
-                            />
-                          )}
-                        </form.AppField>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                          {tier.fast
+                            ? "Remove Fast prices"
+                            : "Configure Fast prices"}
+                        </Button>
+                      )}
+                    </form.AppField>
+                    {tier.fast && (
+                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                        {tokenRateFields.map(([key, title], fieldIndex) => (
+                          <form.AppField
+                            key={key}
+                            name={`pricing.tiers[${index}].fast.${key}`}
+                          >
+                            {(field) => (
+                              <field.TextField
+                                label={`Fast ${title.toLowerCase()}`}
+                                emptyAsUndefined={fieldIndex >= 4}
+                              />
+                            )}
+                          </form.AppField>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
             <FieldError errors={fieldErrors(tiers)} />

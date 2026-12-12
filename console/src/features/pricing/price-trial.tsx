@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Calculator } from "lucide-react";
 import { useAppForm } from "@/lib/form";
 import { previewSchema } from "../../../../src/admin/schema";
+import { hasFastPricing } from "../../../../src/billing/service-pricing";
 import type { ModelPrice } from "../../../../src/billing/types";
 import { read, rpc } from "@/lib/api";
 import { money } from "@/lib/format";
@@ -100,7 +101,7 @@ export function PriceTrial({
         void form.handleSubmit();
       }}
     >
-      {price.pricing?.tiers.some((tier) => tier.fast) && (
+      {hasFastPricing(price.pricing) && (
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"

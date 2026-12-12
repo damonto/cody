@@ -6,6 +6,53 @@ import { previewSchema } from "../../src/admin/schema";
 import { mockApi, draftFixture } from "./fixtures";
 import { usage } from "../../tests/admin/fixtures.ts";
 
+test("request pricing labels the final attempt rates and uses its effective tier", async ({
+  page,
+}) => {
+  const config = draftFixture();
+  const price = config.config.model_prices![0];
+  price.pricing!.fast_multiplier = "2";
+  await mockApi(page, config);
+  const fast = usage("fast-pricing", Date.now() - 5000);
+  fast.billing.price_version = crypto.randomUUID();
+  fast.upstream_observation = {
+    request: { service_tier: "fast" },
+    response: { service_tier: "priority" },
+  };
+  fast.attempts.unshift({
+    ...fast.attempts[0],
+    status: 503,
+    service_tier: "default",
+  });
+  fast.attempts[1].attempt = 2;
+  const downgraded = structuredClone(fast);
+  downgraded.request_id = "standard-pricing";
+  downgraded.upstream_observation!.response.service_tier = "default";
+  const items = [fast, downgraded];
+  await page.route("**/console/api/requests**", (route) =>
+    route.fulfill({
+      json: items.find((item) =>
+        new URL(route.request().url()).pathname.endsWith(item.request_id),
+      ) ?? { items, next_cursor: null },
+    }),
+  );
+
+  await page.goto("/console/requests");
+  const dialog = page.getByRole("dialog");
+  for (const [id, expected] of [
+    ["fast-pricing", "15 × 2"],
+    ["standard-pr", "15"],
+  ]) {
+    await page.getByRole("button", { name: new RegExp(id) }).click();
+    await dialog.getByRole("tab", { name: "Pricing", exact: true }).click();
+    const rates = dialog
+      .getByRole("heading", { name: "Final attempt rates per million tokens" })
+      .locator("..");
+    await expect(rates.getByText(expected, { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+});
+
 test("request details explain skipped retries and preserve unknown historical decisions", async ({
   page,
 }) => {

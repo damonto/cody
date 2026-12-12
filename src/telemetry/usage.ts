@@ -7,7 +7,11 @@ import {
   CACHE_WRITE_DURATION_GROUPS,
 } from "../shared/cache-durations.ts";
 import { validCacheWriteUsage } from "../billing/cache-usage.ts";
-import { serviceRates, type ServicePricing } from "../billing/calculate.ts";
+import {
+  contextTierIndex,
+  serviceRates,
+  type ServicePricing,
+} from "../billing/service-pricing.ts";
 
 import {
   USAGE_FIELDS,
@@ -201,8 +205,10 @@ export class UsageAccumulator {
         }
       }
       const inputTokens = tokens.input_tokens;
+      const pricing = price?.pricing;
       if (
         inputTokens !== null &&
+        pricing &&
         tokens.cache_read_tokens !== null &&
         input &&
         !Object.hasOwn(input, "cache_write_tokens") &&
@@ -210,21 +216,19 @@ export class UsageAccumulator {
       ) {
         // Compatible providers can omit writes when they have no separate
         // charge. A priced write or an explicit invalid counter stays unknown.
-        const tier = serviceRates(
-          price?.pricing?.tiers.find(
-            (tier) =>
-              tier.up_to_input_tokens === null ||
-              inputTokens <= tier.up_to_input_tokens,
-          ),
+        const selected = serviceRates(
+          pricing,
+          contextTierIndex(pricing, inputTokens),
           mode,
         );
+        const rates = selected?.rates;
         if (
-          tier &&
+          rates &&
           [
-            tier.cache_write,
-            tier.image_cache_write ?? tier.cache_write,
+            rates.cache_write,
+            rates.image_cache_write ?? rates.cache_write,
             ...CACHE_WRITE_DURATIONS.map(
-              ({ price: field }) => tier[field] ?? tier.cache_write,
+              ({ price: field }) => rates[field] ?? rates.cache_write,
             ),
           ].every((rate) => Number(rate) === 0)
         )

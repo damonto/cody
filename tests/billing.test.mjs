@@ -6,6 +6,7 @@ import {
   parseReporting,
 } from "../src/billing/config.ts";
 import { calculateCost, tokenCost } from "../src/billing/calculate.ts";
+import { servicePricing } from "../src/billing/service-pricing.ts";
 import { UsageAccumulator } from "../src/telemetry/usage.ts";
 
 const tier = (upper, input = "3", output = "15") => ({
@@ -85,6 +86,67 @@ test("decimal money uses integer nanounits with explicit rounding", () => {
   assert.equal(tokenCost(5000, "0"), 0);
   for (const invalid of ["-1", "1e-3", "NaN", "0.0000001", 3])
     assert.throws(() => parseRate(invalid));
+});
+
+test("Fast multiplier scales the selected Standard rates before charge rounding", () => {
+  const price = structuredClone(policy);
+  price.pricing.fast_multiplier = "1.5";
+  price.pricing.tiers[0].input = "0.000001";
+  const short = openai(2000, 0, 0).tokens;
+  assert.equal(calculateCost(short, price, null, "fast").input_nano, 3);
+  assert.equal(calculateCost(short, price, null, "standard").input_nano, 2);
+
+  price.pricing.tiers[0].fast = {
+    input: "1",
+    output: "2",
+    cache_read: "3",
+    cache_write: "4",
+  };
+  assert.equal(calculateCost(short, price, null, "fast").input_nano, 3);
+  assert.equal(servicePricing(price.pricing, undefined, undefined), "unknown");
+  assert.equal(servicePricing(price.pricing, "fast", "default"), "standard");
+  assert.equal(servicePricing(price.pricing, undefined, "priority"), "fast");
+
+  const long = calculateCost(openai().tokens, price, null, "fast");
+  assert.equal(long.tier_index, 1);
+  assert.equal(long.total_nano, 1_071_000_000);
+  delete price.pricing.fast_multiplier;
+  assert.equal(calculateCost(short, price, null, "fast").input_nano, 2_000_000);
+  assert.equal(
+    calculateCost(openai().tokens, price, null, "fast").status,
+    "unpriced",
+  );
+});
+
+test("unsupported service tiers do not use Standard or Fast prices", () => {
+  for (const tier of ["ultrafast", "flex", "future_tier"]) {
+    assert.equal(servicePricing(policy.pricing, "fast", tier), "unknown");
+    assert.equal(servicePricing(policy.pricing, tier, undefined), "unknown");
+  }
+  assert.equal(servicePricing(policy.pricing, "auto", undefined), "standard");
+  assert.equal(servicePricing(policy.pricing, "flex", "default"), "standard");
+});
+
+test("model prices validate optional positive decimal Fast multipliers", () => {
+  const providers = [{ id: policy.provider_id, models: [policy.model] }];
+  for (const [factor, valid] of [
+    [undefined, true],
+    ["2", true],
+    ["1.25", true],
+    ["0", false],
+    ["0.000000", false],
+    ["-2", false],
+    ["1e2", false],
+    [2, false],
+  ]) {
+    const price = {
+      ...policy,
+      pricing: { ...policy.pricing, fast_multiplier: factor },
+    };
+    const parse = () => parseModelPrices([price], providers);
+    if (valid) assert.equal(parse()[0].pricing.fast_multiplier, factor);
+    else assert.throws(parse, /fast_multiplier/);
+  }
 });
 
 test("Anthropic cumulative events merge rather than add output and cache counters", () => {
@@ -196,6 +258,28 @@ test("omitted cache writes use the request's selected tier and all cache write r
     });
     assert.equal(accumulator.snapshot(withWriteCharge).status, "partial");
   }
+});
+
+test("Fast multipliers preserve zero and unknown cache writes", () => {
+  const price = structuredClone(noWriteChargePolicy);
+  price.pricing.fast_multiplier = "2";
+  const accumulator = new UsageAccumulator("openai");
+  accumulator.add({
+    input_tokens: 1000,
+    output_tokens: 5,
+    input_tokens_details: { cached_tokens: 0 },
+  });
+  const usage = accumulator.snapshot(price, "fast");
+  assert.equal(usage.tokens.cache_write_tokens, 0);
+  assert.equal(
+    calculateCost(usage.tokens, price, null, "fast").input_nano,
+    1_500_000,
+  );
+  price.pricing.tiers[0].cache_write_30m = "0.000001";
+  assert.equal(
+    accumulator.snapshot(price, "fast").tokens.cache_write_tokens,
+    null,
+  );
 });
 
 test("zero cache write prices do not hide missing, invalid, or explicit counters", () => {

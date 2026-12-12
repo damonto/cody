@@ -1,4 +1,8 @@
 import { CACHE_WRITE_DURATIONS } from "../../../src/shared/cache-durations.ts";
+import {
+  servicePricing,
+  serviceRates,
+} from "../../../src/billing/service-pricing.ts";
 import { UpstreamMismatchIndicator } from "@/features/requests/upstream-observation";
 import { RetryDecision } from "@/features/requests/retry-diagnostic";
 import { useReporting } from "@/lib/resources";
@@ -475,6 +479,10 @@ function RequestDetail({ id, timeZone }: { id: string; timeZone?: string }) {
           <AppliedRates
             version={item.billing.price_version}
             tierIndex={item.billing.tier_index}
+            protocol={item.protocol}
+            requestedTier={observation?.request.service_tier}
+            observedTier={observation?.response.service_tier}
+            hasRetries={item.attempts.length > 1}
           />
           <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
             Prices are snapshotted per provider and model. Editing prices does
@@ -647,9 +655,17 @@ function RequestDetail({ id, timeZone }: { id: string; timeZone?: string }) {
 function AppliedRates({
   version,
   tierIndex,
+  protocol,
+  requestedTier,
+  observedTier,
+  hasRetries,
 }: {
   version: string | null;
   tierIndex: number | null;
+  protocol: UsageEvent["protocol"];
+  requestedTier: string | undefined;
+  observedTier: string | undefined;
+  hasRetries: boolean;
 }) {
   const price = useQuery({
     queryKey: ["price-version", version],
@@ -666,21 +682,33 @@ function AppliedRates({
   if (!version) return null;
   if (price.isPending) return <Loading />;
   if (price.error) return <ErrorNotice error={price.error} />;
-  const tier =
-    tierIndex === null ? undefined : price.data.price.pricing?.tiers[tierIndex];
-  if (!tier) return null;
+  const pricing = price.data.price.pricing;
+  const mode =
+    protocol === "openai"
+      ? servicePricing(pricing, requestedTier, observedTier)
+      : "standard";
+  const selected = serviceRates(pricing, tierIndex, mode);
+  if (!selected) return null;
+  const { rates, multiplier } = selected;
+  const applied = (rate: string) =>
+    multiplier === undefined ? rate : `${rate} × ${multiplier}`;
   return (
     <div className="mt-4 rounded-lg border p-4">
-      <h3 className="text-sm font-medium">Applied rates per million tokens</h3>
+      <h3 className="text-sm font-medium">
+        {hasRetries ? "Final attempt rates" : "Applied rates"} per million
+        tokens
+      </h3>
       <Details
         rows={[
-          ["Input", tier.input],
-          ["Output", tier.output],
-          ["Cache write", tier.cache_write],
-          ["Cache read", tier.cache_read],
+          ["Input", applied(rates.input)],
+          ["Output", applied(rates.output)],
+          ["Cache write", applied(rates.cache_write)],
+          ["Cache read", applied(rates.cache_read)],
           ...CACHE_WRITE_DURATIONS.flatMap(
-            ({ price, label }): [string, string][] =>
-              tier[price] === undefined ? [] : [[label, tier[price]]],
+            ({ price, label }): [string, string][] => {
+              const rate = rates[price];
+              return rate === undefined ? [] : [[label, applied(rate)]];
+            },
           ),
         ]}
       />

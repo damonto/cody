@@ -11,6 +11,7 @@ import type {
 export type PriceTier = z.infer<typeof priceTierSchema>;
 export type TokenRates = z.infer<typeof tokenRatesSchema>;
 export type ModelPrice = z.infer<typeof modelPriceSchema>;
+export type ModelPricing = NonNullable<ModelPrice["pricing"]>;
 export type ReportingConfig = z.infer<typeof reportingSchema>;
 
 export const SQL_USAGE_FIELDS = [

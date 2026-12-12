@@ -187,7 +187,23 @@ export function PriceForm({
                           upper bound is inclusive. Reasoning is already
                           included in the Output charge.
                         </div>
-                        <PriceTiers form={form} providerType={provider.type} />
+                        <form.AppField name="pricing.fast_multiplier">
+                          {(field) => (
+                            <field.TextField
+                              label="Fast multiplier"
+                              placeholder="e.g. 2"
+                              hint="Multiplies Standard rates in every context tier. Leave blank to use separately configured Fast prices."
+                              emptyAsUndefined
+                            />
+                          )}
+                        </form.AppField>
+                        <PriceTiers
+                          form={form}
+                          providerType={provider.type}
+                          usesFastMultiplier={
+                            pricing.state.value.fast_multiplier !== undefined
+                          }
+                        />
                         <FieldError errors={fieldErrors(pricing)} />
                       </>
                     )}

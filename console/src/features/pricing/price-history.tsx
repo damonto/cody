@@ -33,70 +33,77 @@ export function PriceHistory({
   return (
     <div className="space-y-3 pt-4">
       {history.data.items.length ? (
-        history.data.items.map((item) => (
-          <details key={item.id} className="rounded-lg border p-4">
-            <summary className="cursor-pointer text-sm font-medium">
-              Revision {item.revision}
-              <span className="ml-3 text-xs font-normal text-muted-foreground">
-                {date(item.created_at, timeZone)}
-              </span>
-            </summary>
-            <div className="mt-4">
-              <p className="mb-2 text-xs text-muted-foreground">
-                {item.price.pricing?.currency ?? "Unpriced"} / million tokens
-              </p>
-              <DataTable
-                data={item.price.pricing?.tiers ?? []}
-                columns={[
-                  {
-                    id: "bound",
-                    header: "Up to",
-                    cell: ({ row }) =>
-                      row.original.up_to_input_tokens === null
-                        ? "Unlimited"
-                        : number(row.original.up_to_input_tokens),
-                  },
-                  ...(
-                    [
-                      ["input", "Input"],
-                      ["output", "Output"],
-                      ["cache_write", "Cache write"],
-                      ["cache_read", "Cache read"],
-                    ] as const
-                  ).map(([key, title]) => ({
-                    id: key,
-                    header: title,
-                    cell: ({ row }: { row: { original: PriceTier } }) =>
-                      row.original[key],
-                  })),
-                  ...CACHE_WRITE_DURATIONS.filter(({ price }) =>
-                    item.price.pricing?.tiers.some(
-                      (tier) => tier[price] !== undefined,
-                    ),
-                  ).map(({ price, label }) => ({
-                    id: price,
-                    header: label,
-                    cell: ({ row }: { row: { original: PriceTier } }) =>
-                      row.original[price] ?? "Use cache write rate",
-                  })),
-                  ...tokenRateFields
-                    .filter(([field]) =>
-                      item.price.pricing?.tiers.some(
-                        (tier) => tier.fast?.[field] !== undefined,
-                      ),
-                    )
-                    .map(([field, label]) => ({
-                      id: `fast-${field}`,
-                      header: `Fast ${label.toLowerCase()}`,
+        history.data.items.map((item) => {
+          const pricing = item.price.pricing;
+          const tiers = pricing?.tiers ?? [];
+          return (
+            <details key={item.id} className="rounded-lg border p-4">
+              <summary className="cursor-pointer text-sm font-medium">
+                Revision {item.revision}
+                <span className="ml-3 text-xs font-normal text-muted-foreground">
+                  {date(item.created_at, timeZone)}
+                </span>
+              </summary>
+              <div className="mt-4">
+                <p className="mb-2 text-xs text-muted-foreground">
+                  {pricing?.currency ?? "Unpriced"} / million tokens
+                  {pricing?.fast_multiplier !== undefined && (
+                    <> · Fast multiplier ×{pricing.fast_multiplier}</>
+                  )}
+                </p>
+                <DataTable
+                  data={tiers}
+                  columns={[
+                    {
+                      id: "bound",
+                      header: "Up to",
+                      cell: ({ row }) =>
+                        row.original.up_to_input_tokens === null
+                          ? "Unlimited"
+                          : number(row.original.up_to_input_tokens),
+                    },
+                    ...(
+                      [
+                        ["input", "Input"],
+                        ["output", "Output"],
+                        ["cache_write", "Cache write"],
+                        ["cache_read", "Cache read"],
+                      ] as const
+                    ).map(([key, title]) => ({
+                      id: key,
+                      header: title,
                       cell: ({ row }: { row: { original: PriceTier } }) =>
-                        row.original.fast?.[field] ?? "—",
+                        row.original[key],
                     })),
-                ]}
-                empty="No pricing in this revision"
-              />
-            </div>
-          </details>
-        ))
+                    ...CACHE_WRITE_DURATIONS.filter(({ price }) =>
+                      tiers.some((tier) => tier[price] !== undefined),
+                    ).map(({ price, label }) => ({
+                      id: price,
+                      header: label,
+                      cell: ({ row }: { row: { original: PriceTier } }) =>
+                        row.original[price] ?? "Use cache write rate",
+                    })),
+                    ...tokenRateFields
+                      .filter(
+                        ([field]) =>
+                          pricing?.fast_multiplier === undefined &&
+                          tiers.some(
+                            (tier) => tier.fast?.[field] !== undefined,
+                          ),
+                      )
+                      .map(([field, label]) => ({
+                        id: `fast-${field}`,
+                        header: `Fast ${label.toLowerCase()}`,
+                        cell: ({ row }: { row: { original: PriceTier } }) =>
+                          row.original.fast?.[field] ?? "—",
+                      })),
+                  ]}
+                  empty="No pricing in this revision"
+                />
+              </div>
+            </details>
+          );
+        })
       ) : (
         <Empty title="No saved prices yet">
           Save model prices to create the first price version.

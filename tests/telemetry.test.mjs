@@ -71,14 +71,6 @@ test("a downgraded Fast request retains separately priced Fast usage from a retr
     cache_write_30m: "10",
     cache_write_12h: "20",
   };
-  const fast = {
-    input: "16",
-    output: "80",
-    cache_read: "0.8",
-    cache_write: "20",
-    cache_write_30m: "20",
-    cache_write_12h: "40",
-  };
   meter.configure({
     providers: [],
     model_prices: [
@@ -87,13 +79,13 @@ test("a downgraded Fast request retains separately priced Fast usage from a retr
         model: "astra",
         pricing: {
           currency: "USD",
+          fast_multiplier: "2",
           tiers: [
-            { ...standard, up_to_input_tokens: 272000, fast },
+            { ...standard, up_to_input_tokens: 272000 },
             {
               ...standard,
               input: "16",
               up_to_input_tokens: null,
-              fast: { ...fast, input: "32" },
             },
           ],
         },
