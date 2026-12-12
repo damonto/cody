@@ -9,7 +9,35 @@ import type {
   ModelPrice,
   TokenUsage,
   PriceTier,
+  TokenRates,
 } from "./types.ts";
+
+export type ServicePricing = "standard" | "fast" | "unknown";
+
+export function servicePricing(
+  price: ModelPrice | undefined,
+  requested: string | undefined,
+  observed: string | undefined,
+): ServicePricing {
+  if (observed === "priority" || observed === "fast") return "fast";
+  if (observed === "default" || observed === "standard") return "standard";
+  if (
+    (!observed || observed === "auto") &&
+    (requested === "priority" ||
+      requested === "fast" ||
+      price?.pricing?.tiers.some((tier) => tier.fast))
+  )
+    return "unknown";
+  return "standard";
+}
+
+export function serviceRates(
+  tier: PriceTier | undefined,
+  mode: ServicePricing,
+): TokenRates | undefined {
+  if (mode === "unknown") return undefined;
+  return mode === "fast" ? tier?.fast : tier;
+}
 
 // Prices are decimal currency units per million tokens. Monetary results are
 // integer nanounits, rounded half-up once per charge, never binary float sums.
@@ -60,7 +88,7 @@ interface CacheWriteCharge {
 
 function cacheWriteDurationCharges(
   usage: TokenUsage,
-  tier: PriceTier,
+  tier: TokenRates,
 ): CacheWriteCharge[] | undefined {
   const durations =
     observedCacheDurations(usage)[0]?.durations ?? CACHE_WRITE_DURATIONS;
@@ -89,7 +117,7 @@ function ordinaryCacheWriteCost(
   return cost;
 }
 
-function cacheWriteCost(usage: TokenUsage, tier: PriceTier): TokenCharge {
+function cacheWriteCost(usage: TokenUsage, tier: TokenRates): TokenCharge {
   const total = usage.cache_write_tokens;
   const charges = cacheWriteDurationCharges(usage, tier);
   const image =
@@ -155,6 +183,7 @@ export function calculateCost(
   usage: TokenUsage,
   price: ModelPrice | undefined,
   version: string | null = null,
+  mode: ServicePricing = "standard",
 ): CostBreakdown {
   if (!validImageUsage(usage)) throw new Error("Invalid image token counts");
   if (!validCacheWriteUsage(usage))
@@ -167,15 +196,18 @@ export function calculateCost(
   if (!price?.pricing) return result;
   const { currency, tiers } = price.pricing;
   result.currency = currency;
-  if (usage.input_tokens === null) return result;
+  if (usage.input_tokens === null || mode === "unknown") return result;
   const contextTokens = usage.input_tokens;
   const tierIndex = tiers.findIndex(
     (tier) =>
       tier.up_to_input_tokens === null ||
       contextTokens <= tier.up_to_input_tokens,
   );
-  const tier = tiers[tierIndex];
-  if (!tier) return result;
+  const tier = serviceRates(tiers[tierIndex], mode);
+  if (!tier) {
+    if (mode === "fast") result.status = BillingStatus.Unpriced;
+    return result;
+  }
   result.tier_index = tierIndex;
   const input = splitTokenCost(
     usage.uncached_input_tokens,

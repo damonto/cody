@@ -24,6 +24,7 @@ import type {
 } from "../gateway/proxies/schema.ts";
 import type { AccountCommand } from "../providers/oauth/commands.ts";
 import type { AccountReply } from "../providers/oauth/schema.ts";
+import type { BackgroundResponseObject } from "../gateway/http/background-store.ts";
 
 // ---------------------------------------------------------------------------
 // Storage primitives
@@ -243,6 +244,7 @@ export interface Bindings extends Partial<WorkerSettings> {
   /** Absent where inbound WebSockets are unsupported (Vercel). */
   readonly RESPONSES_WEBSOCKET?: WebSocketProxyNamespace;
   readonly USAGE_OUTBOX?: ObjectNamespace<UsageOutboxObject>;
+  readonly BACKGROUND_RESPONSE?: ObjectNamespace<BackgroundResponseObject>;
   readonly PROXY_GROUP: ObjectNamespace<ProxyGroupObject>;
   readonly PROVIDER_OAUTH_ACCOUNT: ObjectNamespace<OAuthAccountObject>;
   /** Standard backend only: administrator authentication settings. */

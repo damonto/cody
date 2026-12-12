@@ -23,6 +23,14 @@ export const CapabilityFields = withForm({
             />
           )}
         </form.AppField>
+        <form.AppField name="supports_background_responses">
+          {(field) => (
+            <field.ToggleField
+              label="Background Responses"
+              hint="Allow background creation, retrieval, and cancellation on this upstream."
+            />
+          )}
+        </form.AppField>
         <form.AppField name="supports_web_search">
           {(field) => (
             <field.ToggleField

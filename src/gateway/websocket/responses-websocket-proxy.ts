@@ -47,6 +47,7 @@ import {
   forwardableWebSocketHeaders,
 } from "../http/http.ts";
 import { UpstreamAttemptTimeoutError } from "../http/upstream-retry.ts";
+import { readBackgroundBinding } from "../http/background-responses.ts";
 import {
   credentialKey,
   resolveModelRoute,
@@ -563,21 +564,28 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
       ) {
         // Keep the real upstream failure in metering. Codex treats usage-limit
         // events as terminal, but a missing continuation as recoverable.
-        const meter = this.usage.observe(payload, receivedAt);
+        const meter = await this.usage.observe(
+          payload,
+          receivedAt,
+          state.request_id,
+        );
         if (meter)
           this.usage.finish(meter, RequestOutcome.Failed, status ?? 429);
         await this.requireFullReplay("usage_limit_reached");
         return;
       }
     }
-    const meter = payload ? this.usage.observe(payload, receivedAt) : undefined;
+    const meter = payload
+      ? await this.usage.observe(payload, receivedAt, state.request_id)
+      : undefined;
     await this.health.observe(state, status);
 
     if (
       this.turn.kind === "active" &&
       (eventType === "response.completed" ||
         eventType === "response.failed" ||
-        eventType === "response.incomplete")
+        eventType === "response.incomplete" ||
+        eventType === "response.cancelled")
     ) {
       this.turn = { kind: "idle" };
     }
@@ -598,6 +606,12 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
         this.usage.finish(meter, RequestOutcome.Success);
       }
       await this.health.complete();
+      return;
+    }
+    if (eventType === "response.cancelled") {
+      if (meter)
+        this.usage.finish(meter, RequestOutcome.Cancelled, status ?? null);
+      await this.health.inactive();
       return;
     }
     if (
@@ -702,12 +716,51 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
     );
   }
 
+  private async allowWebSocketParent(
+    providerType: ProviderType | undefined,
+    parent: unknown,
+  ): Promise<boolean> {
+    if (
+      providerType !== ProviderType.AiGateway ||
+      typeof parent !== "string" ||
+      this.usage.knowsResponse(parent)
+    )
+      return true;
+    let code = "previous_response_not_found";
+    let status = 404;
+    let message = "The previous response is unavailable on this WebSocket";
+    try {
+      // Stored HTTP background responses are authorized only through their HTTP binding.
+      if (!(await readBackgroundBinding(this.env, parent))) return true;
+    } catch {
+      code = "background_state_unavailable";
+      status = 503;
+      message = "Background response state is unavailable";
+    }
+    await this.closeAll(status === 503 ? 1012 : 1008, message, code, {
+      clientMessage: gatewayErrorEvent(
+        status,
+        message,
+        code,
+        "previous_response_id",
+      ),
+    });
+    return false;
+  }
+
   /** Returns "switch" when the account was exhausted and another may serve the frame. */
   private async connectUpstream(
     attempt: FirstFrameAttempt,
     target: ModelProviderTarget,
   ): Promise<"switch" | undefined> {
     const { frame, sessionId } = attempt;
+    if (
+      !(await this.allowWebSocketParent(
+        target.provider.type,
+        frame.payload.previous_response_id,
+      ))
+    )
+      return undefined;
     const connecting = await this.storage.transition(
       [SessionPhase.Routing],
       (state) => ({
@@ -829,6 +882,7 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
     }
 
     try {
+      this.usage.resetLineage();
       this.upstream.attach(socket);
     } catch (error) {
       closeSocket(socket, 1011, "upstream websocket acceptance failed");
@@ -874,6 +928,7 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
       );
       return;
     }
+    this.usage.sentCreate(frame, target.upstreamModel, attempt.meter);
     logInfo("websocket.connected", {
       request_id: opened.next.request_id,
       provider_id: target.provider.id,
@@ -1214,14 +1269,44 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
       );
   }
 
+  private async validateOpenFrame(
+    payload: Record<string, unknown>,
+    create: boolean,
+  ): Promise<boolean> {
+    try {
+      this.upstream.validateRequest?.(payload);
+      return true;
+    } catch (error) {
+      if (!(error instanceof ProviderRequestError)) throw error;
+      safeSend(
+        this.clientSocket(),
+        gatewayErrorEvent(error.status, error.message, error.code, error.param),
+      );
+      if (create) await this.closeAll(1008, "invalid SIWC request", error.code);
+      return false;
+    }
+  }
+
   private async processOpenMessage(
     state: StoredWebSocketSession,
     message: WebSocketMessage,
     receivedAt: number,
     sequence: number,
   ): Promise<void> {
+    let steer: Record<string, unknown> | undefined;
     if (typeof message === "string") {
       const parsedFrame = clientFrame(message);
+      if (parsedFrame.kind === "response_steer") {
+        steer = parsedFrame.payload;
+        if (
+          !(await this.allowWebSocketParent(
+            state.selected_provider_type,
+            steer.previous_response_id,
+          ))
+        )
+          return;
+        if (!(await this.validateOpenFrame(steer, false))) return;
+      }
       if (parsedFrame.kind === "invalid_response_create") {
         safeSend(
           this.clientSocket(),
@@ -1239,26 +1324,8 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
         return;
       }
       if (parsedFrame.kind === "response_create") {
-        try {
-          this.upstream.validateRequest?.(parsedFrame.frame.payload);
-        } catch (error) {
-          if (!(error instanceof ProviderRequestError)) throw error;
-          safeSend(
-            this.clientSocket(),
-            gatewayErrorEvent(
-              error.status,
-              error.message,
-              error.code,
-              error.param,
-            ),
-          );
-          await this.closeAll(
-            1008,
-            "invalid SIWC request",
-            "siwc_unsupported_capability",
-          );
+        if (!(await this.validateOpenFrame(parsedFrame.frame.payload, true)))
           return;
-        }
         this.turn =
           this.turn.kind === "idle"
             ? { kind: "active", sequence, replayable: true }
@@ -1338,6 +1405,13 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
           return;
         }
         const selectedTarget = resolution.target;
+        if (
+          !(await this.allowWebSocketParent(
+            selectedTarget.provider.type,
+            frame.payload.previous_response_id,
+          ))
+        )
+          return;
         await this.usage.select(
           meter,
           routingContext,
@@ -1367,6 +1441,8 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
             "upstream websocket unavailable",
             "upstream_socket_unavailable",
           );
+        } else {
+          this.usage.sentCreate(frame, selectedTarget.upstreamModel, meter);
         }
         return;
       }
@@ -1379,6 +1455,10 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
         "upstream websocket unavailable",
         "upstream_socket_unavailable",
       );
+    } else if (steer) {
+      // A steer and its parent can finish in either order. Keep replay fenced.
+      this.turn = { kind: "untracked" };
+      this.usage.sentSteer(steer, receivedAt);
     }
   }
 

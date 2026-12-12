@@ -27,6 +27,7 @@ Start with `src/config/schema.ts`, `src/control/resource-input.ts`, `src/admin/r
 - Providers do not declare a protocol. Reject `providers[].protocol`; derive the dialect per request in `src/gateway/protocol.ts`.
 - SOCKS5 nodes live in top-level `proxy_groups` with `random`, `sticky` or `priority` strategy. Provider and credential `proxy_group` fields reference groups; omitted credential fields inherit, while `null` selects direct access. Reject inline `proxy` fields.
 - Provider model settings own `context_window`. Prices live in `model_prices` and `model_price_versions`; versions have generated UUIDs, a `model_price_id` foreign key and unique `(revision, model_price_id)`. Compiled snapshots carry `version_id`; metering never reconstructs identities from names.
+- Context price tiers can store optional `fast` token rates in the same currency. OpenAI usage prices each attempt from its observed service tier. `fast` and `priority` use the configured Fast rates, and `default` uses the ordinary rates. Preserve missing evidence and missing Fast prices as unknown and unpriced respectively. Prices remain operator-configured.
 - Global reporting and web-search settings live in `settings`, keyed by name, with encrypted credentials referenced by `secret_id`.
 
 ## Cache write duration pricing

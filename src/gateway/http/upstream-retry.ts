@@ -38,6 +38,7 @@ export interface UpstreamRetryOptions {
   deadline?: number;
   observeDiscardedResponse?: (
     response: Response,
+    attempt: UpstreamAttemptLog,
   ) => Promise<NormalizedUsage | null>;
 }
 
@@ -50,6 +51,8 @@ export interface UpstreamAttemptLog {
   retry_diagnostic?: RetryDiagnostic;
   error?: string;
   usage?: NormalizedUsage | null;
+  requested_service_tier?: string | undefined;
+  service_tier?: string | undefined;
 }
 
 export interface FetchWithRetriesResult {
@@ -268,7 +271,10 @@ export async function fetchWithConfiguredRetries(
 
     if (options.observeDiscardedResponse) {
       try {
-        attempt.usage = await options.observeDiscardedResponse(response);
+        attempt.usage = await options.observeDiscardedResponse(
+          response,
+          attempt,
+        );
       } catch {
         attempt.usage = null;
       }

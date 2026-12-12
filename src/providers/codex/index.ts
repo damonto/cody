@@ -1,4 +1,7 @@
-import { validateSiwcRequest } from "./siwc-policy.ts";
+import {
+  validateSiwcRequest,
+  validateSiwcWebSocketFrame,
+} from "./siwc-policy.ts";
 import { SIWC_RESOURCE } from "./siwc.ts";
 import { codexAccountHooks } from "./account-hooks.ts";
 import { codexResponsePolicy } from "./response-policy.ts";
@@ -74,14 +77,7 @@ export const codexAdapter: ProviderAdapter<CodexProviderConfig> = {
       codexGeneration: credential.generation,
       ...(siwc
         ? {
-            validateWebSocketRequest: (
-              payload: Readonly<Record<string, unknown>>,
-            ) =>
-              validateSiwcRequest({
-                endpoint: "responses",
-                transport: ProviderTransport.Websocket,
-                payload,
-              }),
+            validateWebSocketRequest: validateSiwcWebSocketFrame,
           }
         : {}),
       accountSwitching: { timeoutScope: "attempt" as const },

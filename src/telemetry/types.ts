@@ -22,6 +22,8 @@ export interface AttemptRecord {
   retry_diagnostic?: RetryDiagnostic | undefined;
   usage: NormalizedUsage | null;
   billing: CostBreakdown | null;
+  requested_service_tier?: string | undefined;
+  service_tier?: string | undefined;
 }
 
 export interface UsageEvent {
@@ -31,6 +33,7 @@ export interface UsageEvent {
   request_id: string;
   connection_id: string | null;
   response_id: string | null;
+  background_deadline_at?: number | undefined;
   started_at: number;
   finished_at: number | null;
   client_id: string;

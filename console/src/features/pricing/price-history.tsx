@@ -4,6 +4,7 @@ import { CACHE_WRITE_DURATIONS } from "../../../../src/shared/cache-durations.ts
 import { read, rpc } from "@/lib/api";
 import { date, number } from "@/lib/format";
 import { DataTable, Empty, ErrorNotice, Loading } from "@/components/common";
+import { tokenRateFields } from "./form-options";
 
 export function PriceHistory({
   providerId,
@@ -78,6 +79,18 @@ export function PriceHistory({
                     cell: ({ row }: { row: { original: PriceTier } }) =>
                       row.original[price] ?? "Use cache write rate",
                   })),
+                  ...tokenRateFields
+                    .filter(([field]) =>
+                      item.price.pricing?.tiers.some(
+                        (tier) => tier.fast?.[field] !== undefined,
+                      ),
+                    )
+                    .map(([field, label]) => ({
+                      id: `fast-${field}`,
+                      header: `Fast ${label.toLowerCase()}`,
+                      cell: ({ row }: { row: { original: PriceTier } }) =>
+                        row.original.fast?.[field] ?? "—",
+                    })),
                 ]}
                 empty="No pricing in this revision"
               />

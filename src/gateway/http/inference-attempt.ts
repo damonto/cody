@@ -39,6 +39,8 @@ interface InferenceAttemptInput {
   retryOptions: UpstreamRetryOptions;
   accountDeadline: number | undefined;
   meter: RequestMeter | undefined;
+  requestedServiceTier?: string | undefined;
+  background?: boolean | undefined;
 }
 export interface InferenceAttemptResult {
   result: FetchWithRetriesResult;
@@ -59,6 +61,8 @@ export async function executeInferenceAttempt({
   retryOptions,
   accountDeadline,
   meter,
+  requestedServiceTier,
+  background,
 }: InferenceAttemptInput): Promise<InferenceAttemptResult> {
   const { provider, credential: selectedCredential } = target;
   const { headers, responseInspector } = prepared;
@@ -73,7 +77,7 @@ export async function executeInferenceAttempt({
         redirect: "manual",
         signal: request.signal,
       }),
-    provider.retry,
+    background ? undefined : provider.retry,
     {
       ...retryOptions,
       recoverUnauthorized: prepared.recoverUnauthorized,
@@ -96,9 +100,12 @@ export async function executeInferenceAttempt({
       },
       ...(meter
         ? {
-            observeDiscardedResponse: (response: Response) =>
+            observeDiscardedResponse: (response: Response, attempt) =>
               retryResponseUsage(response, protocol, {
                 detectFormat: prepared.detectResponseFormat,
+                onServiceTier: (tier) => {
+                  attempt.service_tier = tier;
+                },
               }),
           }
         : {}),
@@ -135,6 +142,9 @@ export async function executeInferenceAttempt({
       },
     },
   );
+  if (requestedServiceTier !== undefined)
+    for (const attempt of result.attempts)
+      attempt.requested_service_tier = requestedServiceTier;
   if (result.response) await prepared.observeFinalResponse?.(result.response);
   return { result, startedAt, accountSwitch: inspection?.accountSwitch };
 }

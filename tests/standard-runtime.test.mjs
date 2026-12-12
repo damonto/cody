@@ -294,6 +294,110 @@ const databases = {
   },
 };
 
+test("Node creation and Vercel retrieval share durable background response ownership and pricing", async (t) => {
+  const db = await createSqliteDatabase(":memory:");
+  await applyMigrations(db, migrationDirectories(db.dialect, ROOT));
+  const resources = { db, redis: new MemoryRedis(), close: async () => {} };
+  const value = config();
+  value.providers[0].supports_background_responses = true;
+  value.model_prices[0].pricing.tiers[0].fast = {
+    input: "6",
+    output: "30",
+    cache_read: "0.6",
+    cache_write: "7.50",
+  };
+  const store = new ControlStore(db, KEY);
+  const saved = await store.save(value, 0, "tester");
+  const node = await createRuntime({
+    target: "node",
+    root: ROOT,
+    source: settings,
+    resources,
+  });
+  const vercel = await createRuntime({
+    target: "vercel",
+    root: ROOT,
+    source: { ...settings, DATABASE_URL: "postgres://localhost/cody" },
+    resources,
+  });
+  t.after(async () => {
+    await node.close();
+    await vercel.close();
+    await db.close();
+  });
+  const id = "resp_standard_background";
+  const routed = [];
+  const upstream = async (request) => {
+    const path = new URL(request.url).pathname;
+    routed.push(path);
+    assert.equal(
+      request.headers.get("authorization"),
+      "Bearer test-upstream-secret",
+    );
+    if (path === "/v1/responses") {
+      assert.equal((await request.json()).model, "real-model");
+      return Response.json({ id, object: "response", status: "queued" });
+    }
+    assert.equal(path, `/v1/responses/${id}`);
+    return Response.json({
+      id,
+      object: "response",
+      status: "completed",
+      service_tier: "fast",
+      usage: {
+        input_tokens: 10,
+        output_tokens: 1,
+        input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
+      },
+    });
+  };
+  node.bindings.UPSTREAM_HTTP.direct = upstream;
+  vercel.bindings.UPSTREAM_HTTP.direct = upstream;
+  const headers = {
+    authorization: "Bearer test-client-secret",
+    "content-type": "application/json",
+  };
+  const create = await node.fetch(
+    new Request("https://cody.test/responses", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: "alias",
+        background: true,
+        service_tier: "fast",
+      }),
+    }),
+  );
+  assert.equal(create.status, 200);
+  assert.equal((await create.json()).status, "queued");
+  const binding =
+    await vercel.bindings.BACKGROUND_RESPONSE.getByName(id).read();
+  assert.equal(binding.usage.price.pricing.tiers[0].fast.input, "6");
+  const revised = structuredClone(saved.config);
+  revised.model_prices[0].pricing.tiers[0].fast.input = "9";
+  await store.save(revised, saved.version, "tester");
+  const retrieve = () =>
+    vercel.fetch(
+      new Request(`https://cody.test/v1/responses/${id}`, { headers }),
+    );
+  const completed = await retrieve();
+  assert.equal((await completed.json()).status, "completed");
+  await vercel.tasks.drain();
+  const row = await db
+    .prepare("SELECT cost_nano, outcome FROM requests WHERE request_id = ?")
+    .bind(binding.requestId)
+    .first();
+  assert.equal(Number(row.cost_nano), 90000);
+  assert.equal(row.outcome, "success");
+  assert.deepEqual(routed, ["/v1/responses", `/v1/responses/${id}`]);
+  const current = await store.state();
+  const rotated = structuredClone(await store.revision(current.version));
+  rotated.providers[0].credentials[0].auth.api_key = "rotated-key";
+  await store.save(rotated, current.version, "tester");
+  assert.equal((await retrieve()).status, 404);
+  assert.equal(routed.length, 2);
+});
+
 for (const [name, open] of Object.entries(databases)) {
   test(`${name}: standard runtime integration`, async (t) => {
     const db = await open();

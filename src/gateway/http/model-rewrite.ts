@@ -40,12 +40,16 @@ export function topLevelModelSpan(text: string): Span | undefined {
       const end = skipString(text, index);
       if (end < 0) return undefined;
       if (depth === 1 && expectKey) {
-        const isModel = text.slice(index, end) === '"model"';
+        const key = text.slice(index, end);
+        const isModel = key === '"model"';
+        // An escaped alias can override a plain key under JSON's last-key semantics.
+        if (key.includes("\\")) return undefined;
         index = skipWhitespace(text, end);
         if (text[index] !== ":") return undefined;
         index = skipWhitespace(text, index + 1);
         expectKey = false;
-        if (isModel && text[index] === '"') {
+        if (isModel) {
+          if (text[index] !== '"') return undefined;
           const valueEnd = skipString(text, index);
           if (valueEnd < 0) return undefined;
           found = { start: index, end: valueEnd };

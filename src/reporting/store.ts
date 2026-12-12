@@ -566,40 +566,42 @@ export async function expirePendingRequests(
           event_sequence = 2,
           is_provisional = 1,
           finished_at = ?,
-          outcome = 'failed',
+          outcome = CASE WHEN details_json::jsonb->>'background_deadline_at' IS NOT NULL THEN 'incomplete' ELSE 'failed' END,
           duration_ms = NULL,
           details_json = (details_json::jsonb || jsonb_build_object(
             'sequence', 2,
             'phase', 'finished',
             'finished_at', ?::bigint,
-            'outcome', 'failed',
-            'diagnostic_code', 'worker_terminated',
+            'outcome', CASE WHEN details_json::jsonb->>'background_deadline_at' IS NOT NULL THEN 'incomplete' ELSE 'failed' END,
+            'diagnostic_code', CASE WHEN details_json::jsonb->>'background_deadline_at' IS NOT NULL THEN 'background_unobserved' ELSE 'worker_terminated' END,
             'observation_issue', 'stream_abandoned',
             'duration_ms', NULL))::text
         WHERE request_id IN (
           SELECT request_id FROM requests
-          WHERE finished_at IS NULL AND started_at < ? LIMIT 1000)`,
+          WHERE finished_at IS NULL AND started_at < ?
+            AND COALESCE((details_json::jsonb->>'background_deadline_at')::bigint, 0) <= ? LIMIT 1000)`,
           )
-          .bind(now, now, cutoff)
+          .bind(now, now, cutoff, now)
       : db
           .prepare(
             `UPDATE requests SET
           event_sequence = 2,
           is_provisional = 1,
           finished_at = ?1,
-          outcome = 'failed',
+          outcome = CASE WHEN json_extract(details_json, '$.background_deadline_at') IS NOT NULL THEN 'incomplete' ELSE 'failed' END,
           duration_ms = NULL,
           details_json = json_set(details_json,
             '$.sequence', 2,
             '$.phase', 'finished',
             '$.finished_at', ?1,
-            '$.outcome', 'failed',
-            '$.diagnostic_code', 'worker_terminated',
+            '$.outcome', CASE WHEN json_extract(details_json, '$.background_deadline_at') IS NOT NULL THEN 'incomplete' ELSE 'failed' END,
+            '$.diagnostic_code', CASE WHEN json_extract(details_json, '$.background_deadline_at') IS NOT NULL THEN 'background_unobserved' ELSE 'worker_terminated' END,
             '$.observation_issue', 'stream_abandoned',
             '$.duration_ms', json('null'))
         WHERE request_id IN (
           SELECT request_id FROM requests
-          WHERE finished_at IS NULL AND started_at < ?2 LIMIT 1000)`,
+          WHERE finished_at IS NULL AND started_at < ?2
+            AND COALESCE(json_extract(details_json, '$.background_deadline_at'), 0) <= ?1 LIMIT 1000)`,
           )
           .bind(now, cutoff);
   for (let pass = 0; pass < 5; pass++) {

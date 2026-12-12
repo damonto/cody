@@ -37,6 +37,7 @@ export interface ProviderRequest {
   readonly model?: string;
   readonly clientId?: string;
   readonly sessionId?: string | undefined;
+  readonly responseId?: string;
 }
 
 export interface AccountLimit {

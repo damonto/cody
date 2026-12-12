@@ -205,6 +205,64 @@ test("SIWC rejects forged signatures and discovery credential redirection", asyn
 });
 
 const valid = { model: "gpt-test", input: [], stream: true, store: false };
+test("SIWC rejects each video wire form before forwarding", () => {
+  const cases = [
+    [
+      { tools: [{ type: "namespace", tools: [{ type: "video_read" }] }] },
+      "tools[0].tools[0]",
+    ],
+    [{ tool_choice: { type: "video_read" } }, "tool_choice"],
+    [
+      {
+        input: [
+          {
+            role: "user",
+            content: [{ type: "input_video_reference", file_id: "file-test" }],
+          },
+        ],
+      },
+      "input[0].content[0].type",
+    ],
+    [{ input: [{ type: "video_read_call_output" }] }, "input[0].type"],
+  ];
+  for (const [body, param] of cases)
+    for (const transport of ["http", "websocket"]) {
+      const payload = { ...valid, ...body };
+      if (transport === "websocket") delete payload.stream;
+      assert.throws(
+        () =>
+          validateSiwcRequest({ endpoint: "responses", transport, payload }),
+        { code: "siwc_unsupported_capability", param },
+      );
+    }
+});
+
+test("SIWC checks audio in the tool result output array used by Codex", () => {
+  for (const type of ["function_call_output", "custom_tool_call_output"]) {
+    const input = [
+      {
+        type,
+        call_id: "call_1",
+        output: [
+          { type: "input_text", text: "recording" },
+          { type: "input_audio", file_id: "file_audio" },
+        ],
+      },
+    ];
+    assert.throws(
+      () =>
+        validateSiwcRequest({
+          endpoint: "responses",
+          transport: "http",
+          payload: { ...valid, input },
+        }),
+      {
+        code: "siwc_unsupported_capability",
+        param: "input[0].output[1].type",
+      },
+    );
+  }
+});
 test("SIWC validates HTTP/WS independently and preserves unknown input", () => {
   const body = {
     ...valid,
@@ -299,6 +357,34 @@ test("SIWC adapter never forwards native workspace authentication and filters hi
   assert.equal(prepared.headers.has("chatgpt-account-id"), false);
   assert.equal(prepared.headers.has("x-openai-fedramp"), false);
   assert.equal(prepared.headers.get("x-app"), "unchanged");
+  const socket = codexAdapter.prepare({}, credential, {
+    request,
+    endpoint: "responses",
+    transport: "websocket",
+  });
+  const steer = {
+    type: "response.steer",
+    previous_response_id: "resp_parent",
+    input: "Continue",
+  };
+  const original = structuredClone(steer);
+  socket.validateWebSocketRequest(steer);
+  assert.deepEqual(steer, original);
+  for (const [body, param] of [
+    [{ input: [{ type: "configuration_update" }] }, "input[0].type"],
+    [{ tools: [{ type: "video_read" }] }, "tools[0]"],
+    [
+      { input: [{ type: "message", content: [{ type: "input_audio" }] }] },
+      "input[0].content[0].type",
+    ],
+  ])
+    assert.throws(
+      () => socket.validateWebSocketRequest({ ...steer, ...body }),
+      {
+        code: "siwc_unsupported_capability",
+        param,
+      },
+    );
   const models = codexAdapter.prepare({}, credential, {
     request,
     endpoint: "models",

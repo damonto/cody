@@ -18,7 +18,12 @@ export function reasoningMetadata(input: {
   budget_tokens?: unknown;
 }): ReasoningMetadata | undefined {
   const result: ReasoningMetadata = {};
-  const level = metadataString(input.effort);
+  const level =
+    typeof input.effort === "number" &&
+    Number.isSafeInteger(input.effort) &&
+    input.effort >= 0
+      ? input.effort
+      : metadataString(input.effort);
   const type = metadataString(input.mode);
   const budget = input.budget_tokens;
   if (level !== undefined) result.effort = level;
@@ -40,6 +45,10 @@ export function inferenceMetadata(
   const result: InferenceMetadata = {};
   const model = metadataString(payload?.model);
   if (model !== undefined) result.model = model;
+  if (protocol === ApiProtocol.Openai) {
+    const tier = metadataString(payload?.service_tier);
+    if (tier !== undefined) result.service_tier = tier;
+  }
   const thinking = record(payload?.thinking);
   const reasoning = reasoningMetadata({
     effort:
@@ -51,6 +60,17 @@ export function inferenceMetadata(
   });
   if (reasoning) result.reasoning = reasoning;
   return result;
+}
+
+export function responsesEffortUpdate(input: unknown): string | undefined {
+  if (!Array.isArray(input)) return undefined;
+  for (let index = input.length - 1; index >= 0; index--) {
+    const item = record(input[index]);
+    if (item?.type !== "configuration_update") continue;
+    const effort = metadataString(record(item.reasoning)?.effort);
+    if (effort !== undefined) return effort;
+  }
+  return undefined;
 }
 
 export function responseMetadata(
@@ -68,6 +88,7 @@ const terminalResponseEvents = new Set([
   "response.completed",
   "response.failed",
   "response.incomplete",
+  "response.cancelled",
   "message_stop",
   "image_generation.completed",
   "image_edit.completed",

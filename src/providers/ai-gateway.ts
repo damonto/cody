@@ -91,13 +91,25 @@ export const aiGatewayAdapter: ProviderAdapter<AiGatewayProviderConfig> = {
     if (endpoint === "alpha/search") {
       return provider.supports_web_search;
     }
+    if (endpoint === "responses/retrieve" || endpoint === "responses/cancel")
+      return provider.supports_background_responses === true;
     return (
       endpoint === "models" || INFERENCE_PATHS.some((path) => path === endpoint)
     );
   },
   prepare(provider, credential, input, context) {
     const { request, endpoint, transport, protocol, payload, model } = input;
-    const url = upstreamUrl(provider, endpoint, new URL(request.url).search);
+    let upstreamPath: string = endpoint;
+    if (endpoint === "responses/retrieve" || endpoint === "responses/cancel") {
+      if (!input.responseId) throw new Error("Missing background response ID");
+      upstreamPath = `responses/${encodeURIComponent(input.responseId)}`;
+      if (endpoint === "responses/cancel") upstreamPath += "/cancel";
+    }
+    const url = upstreamUrl(
+      provider,
+      upstreamPath,
+      new URL(request.url).search,
+    );
     if (transport === ProviderTransport.Websocket) {
       return {
         url,

@@ -10,6 +10,7 @@ import {
 } from "./handler.ts";
 import { handleHealthClear, handleHealthList } from "./health/handlers.ts";
 import { handleInference } from "./http/proxy.ts";
+import { handleBackgroundResponse } from "./http/background-responses.ts";
 import {
   INFERENCE_PATHS,
   inferenceAliases,
@@ -168,6 +169,18 @@ async function inference(
 for (const path of INFERENCE_PATHS) {
   endpoint(inferenceAliases(path), path, ["POST"], (r) => inference(path, r));
 }
+endpoint(
+  aliases("responses/:responseId"),
+  "responses/retrieve",
+  ["GET"],
+  (r, c) => handleBackgroundResponse(r, c.req.param("responseId")!, false),
+);
+endpoint(
+  aliases("responses/:responseId/cancel"),
+  "responses/cancel",
+  ["POST"],
+  (r, c) => handleBackgroundResponse(r, c.req.param("responseId")!, true),
+);
 // API namespaces must never fall through to the console's SPA asset fallback.
 gatewayRoutes.on(
   "ALL",

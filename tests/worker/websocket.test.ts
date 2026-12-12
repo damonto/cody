@@ -1901,6 +1901,181 @@ test("WebSocket generations retain separate models, timing, usage, and request-t
   await waitOnExecutionContext(context);
 });
 
+test("Codex prewarm, steering, and branching keep independent response usage", async () => {
+  const records: UsageEvent[] = [];
+  const upstream = upstreamPair();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => openUpstream(upstream)),
+  );
+  const { socket, context, proxy } = await openGatewaySocket();
+  await runInDurableObject(proxy, async (instance) => {
+    const bindings = Reflect.get(instance, "env") as Env;
+    vi.spyOn(bindings.USAGE_QUEUE, "send").mockImplementation(async (body) => {
+      records.push(structuredClone(body as UsageEvent));
+      return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+    });
+  });
+  async function send(payload: unknown) {
+    const wire = JSON.stringify(payload);
+    socket.send(wire);
+    const upstreamWire = await nextUpstreamMessage(upstream);
+    if (wire.includes('"response.steer"')) expect(upstreamWire).toBe(wire);
+    else expect(typeof upstreamWire).toBe("string");
+  }
+  async function deliver(payload: unknown) {
+    const received = nextMessage(socket);
+    await sendUpstream(upstream, JSON.stringify(payload));
+    await received;
+  }
+  const update = (effort: string) => ({
+    type: "configuration_update",
+    reasoning: { effort },
+  });
+  const complete = (id: string, input: number) => ({
+    type: "response.completed",
+    response: { id, usage: { input_tokens: input, output_tokens: 3 } },
+  });
+  await send({
+    type: "response.create",
+    model: "client-model",
+    generate: false,
+    reasoning: { effort: "low" },
+    input: [update("high")],
+  });
+  await deliver({ type: "response.created", response: { id: "prewarm" } });
+  await deliver(complete("prewarm", 100));
+  expect(records).toEqual([]);
+  await send({
+    type: "response.create",
+    model: "client-model",
+    previous_response_id: "prewarm",
+    reasoning: { effort: "low" },
+  });
+  await deliver({
+    type: "response.created",
+    response: { id: "parent", previous_response_id: "prewarm" },
+  });
+  await send({
+    type: "response.steer",
+    event_id: "rejected",
+    previous_response_id: "parent",
+    input: [update("medium")],
+  });
+  await deliver({
+    type: "response.steer.failed",
+    steer: { id: "failed", previous_response_id: "parent" },
+  });
+  await send({
+    type: "response.steer",
+    event_id: "accepted",
+    previous_response_id: "parent",
+    input: [update("xhigh")],
+  });
+  await deliver({
+    type: "response.steer.accepted",
+    steer: { id: "steer", previous_response_id: "parent" },
+  });
+  await deliver({
+    type: "response.created",
+    response: { id: "child", previous_response_id: "parent" },
+  });
+  await deliver(complete("child", 50));
+  await deliver(complete("parent", 20));
+  await deliver(complete("child", 999));
+  await send({
+    type: "response.create",
+    model: "client-model",
+    previous_response_id: "parent",
+    reasoning: { effort: "low" },
+  });
+  await deliver({
+    type: "response.created",
+    response: { id: "branch", previous_response_id: "parent" },
+  });
+  await send({
+    type: "response.steer",
+    previous_response_id: "branch",
+    input: [update("minimal")],
+  });
+  await deliver({
+    type: "response.steer.accepted",
+    steer: { id: "waiting-steer", previous_response_id: "branch" },
+  });
+  await deliver(complete("branch", 30));
+  await deliver({
+    type: "response.steer.pending",
+    steer: { id: "waiting-steer", previous_response_id: "branch" },
+    reason: "waiting_for_required_input",
+    required_input: [{ type: "function_call_output", call_id: "call-1" }],
+  });
+  await send({
+    type: "response.create",
+    model: "client-model",
+    previous_response_id: "branch",
+    reasoning: { effort: "low" },
+    input: [{ type: "function_call_output", call_id: "call-1", output: "OK" }],
+  });
+  await deliver({ type: "response.created", response: { id: "continuation" } });
+  await deliver(complete("continuation", 40));
+  await expect.poll(() => records.length).toBe(4);
+  expect(
+    Object.fromEntries(
+      records.map((event) => [
+        event.response_id,
+        [
+          event.upstream_observation?.request.reasoning?.effort,
+          event.upstream_observation?.request.effective_reasoning_effort,
+          event.usage.tokens.input_tokens,
+        ],
+      ]),
+    ),
+  ).toEqual({
+    parent: ["low", "high", 20],
+    child: ["low", "xhigh", 50],
+    branch: ["low", "high", 30],
+    continuation: ["low", "high", 40],
+  });
+  const closed = nextUpstreamClose(upstream);
+  socket.close(1000, "done");
+  await closed;
+  await waitOnExecutionContext(context);
+});
+
+test("registered HTTP background responses cannot be attached to a WebSocket", async () => {
+  const id = "resp_http_background";
+  const background = env.BACKGROUND_RESPONSE.getByName(id);
+  await runInDurableObject(background, async (instance) => {
+    await instance.register({
+      clientId: "another-client",
+      providerId: "primary",
+      credentialId: "primary-key",
+      credentialFingerprint: "test",
+      baseUrl: "https://primary.example/v1",
+      model: "upstream-model",
+      requestId: crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+    });
+  });
+  const fetch = vi.fn(() => openUpstream(upstreamPair()));
+  vi.stubGlobal("fetch", fetch);
+  const { socket, context } = await openGatewaySocket();
+  const rejected = nextMessage(socket);
+  socket.send(
+    JSON.stringify({
+      type: "response.create",
+      model: "client-model",
+      previous_response_id: id,
+    }),
+  );
+  expect(JSON.parse(String(await rejected))).toMatchObject({
+    status: 404,
+    error: { code: "previous_response_not_found" },
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  await waitOnExecutionContext(context);
+});
+
 test("WebSocket terminal delivery persists before sending and retries the same record", async () => {
   await putConfig(gatewayConfig());
   const upstream = upstreamPair();

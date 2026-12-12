@@ -33,8 +33,7 @@ export const reportingSchema = z.strictObject({
     .max(730, "Retention must be between 30 and 730 days"),
 });
 
-export const priceTierSchema = z.strictObject({
-  up_to_input_tokens: tokenCountSchema.positive().nullable(),
+export const tokenRatesSchema = z.strictObject({
   image_input: rateSchema.optional(),
   image_output: rateSchema.optional(),
   image_cache_read: rateSchema.optional(),
@@ -47,6 +46,11 @@ export const priceTierSchema = z.strictObject({
   cache_write_1h: rateSchema.optional(),
   cache_write_30m: rateSchema.optional(),
   cache_write_12h: rateSchema.optional(),
+});
+
+export const priceTierSchema = tokenRatesSchema.extend({
+  up_to_input_tokens: tokenCountSchema.positive().nullable(),
+  fast: tokenRatesSchema.optional(),
 });
 
 const pricingSchema = z.strictObject({

@@ -302,9 +302,12 @@ function RequestDetail({ id, timeZone }: { id: string; timeZone?: string }) {
     );
   const item = detail.data;
   const observation = item.upstream_observation;
-  const effort = observation?.request.reasoning?.effort;
+  const effort =
+    observation?.request.effective_reasoning_effort ??
+    observation?.request.reasoning?.effort;
   let reasoningEffort = "Not recorded";
-  if (effort)
+  if (typeof effort === "number") reasoningEffort = number(effort);
+  else if (effort)
     reasoningEffort = effort.charAt(0).toUpperCase() + effort.slice(1);
   else if (observation) reasoningEffort = "Not specified";
   return (
@@ -535,6 +538,19 @@ function RequestDetail({ id, timeZone }: { id: string; timeZone?: string }) {
                 </span>,
               ],
               ["Endpoint", `${item.method} /${item.endpoint}`],
+              ...(observation?.request.service_tier ||
+              observation?.response.service_tier
+                ? [
+                    [
+                      "Requested service tier",
+                      observation.request.service_tier ?? "—",
+                    ] satisfies [string, string],
+                    [
+                      "Upstream service tier",
+                      observation.response.service_tier ?? "—",
+                    ] satisfies [string, string],
+                  ]
+                : []),
               ["HTTP status", item.http_status ?? "—"],
               ["Response ID", item.response_id ?? "—"],
               ["Connection ID", item.connection_id ?? "—"],
@@ -573,6 +589,22 @@ function RequestDetail({ id, timeZone }: { id: string; timeZone?: string }) {
                   <RetryDecision value={row.original.retry_diagnostic} />
                 ),
               },
+              ...(item.attempts.some(
+                (attempt) =>
+                  attempt.service_tier || attempt.requested_service_tier,
+              )
+                ? [
+                    {
+                      id: "service-tier",
+                      header: "Upstream service tier",
+                      cell: ({
+                        row,
+                      }: {
+                        row: { original: (typeof item.attempts)[number] };
+                      }) => row.original.service_tier ?? "—",
+                    },
+                  ]
+                : []),
               {
                 id: "cost",
                 header: "Known cost",

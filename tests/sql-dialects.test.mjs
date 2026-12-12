@@ -262,12 +262,30 @@ for (const [dialect, create] of Object.entries(factories)) {
       first_response_ms: null,
     };
     await ingestUsage(db, pendingStart);
+    await ingestUsage(db, {
+      ...pendingStart,
+      request_id: "req-background",
+      background_deadline_at: base + 48 * HOUR_MS,
+    });
     const expired = await expirePendingRequests(db, 1000, base + HOUR_MS);
     assert.equal(expired, 1);
     const reaped = await requestDetail(db, "req-pending");
     assert.equal(reaped?.phase, "finished");
     assert.equal(reaped?.diagnostic_code, "worker_terminated");
     assert.equal(reaped?.duration_ms, null);
+    assert.equal(
+      (await requestDetail(db, "req-background"))?.outcome,
+      "pending",
+    );
+    assert.equal(await expirePendingRequests(db, 1000, base + 48 * HOUR_MS), 1);
+    const background = await requestDetail(db, "req-background");
+    assert.equal(background?.outcome, "incomplete");
+    assert.equal(background?.diagnostic_code, "background_unobserved");
+    await ingestUsage(db, { ...finished, request_id: "req-background" });
+    assert.equal(
+      (await requestDetail(db, "req-background"))?.outcome,
+      "success",
+    );
 
     await cleanupRequests(db, 0);
     const remaining = await db

@@ -3,6 +3,7 @@ import test from "node:test";
 import { RequestMeter } from "../src/telemetry/meter.ts";
 import { SseObserver } from "../src/telemetry/stream.ts";
 import { WebSocketUsage } from "../src/gateway/websocket/usage.ts";
+import { retryResponseUsage } from "../src/telemetry/retry.ts";
 
 function fixture(protocol = "openai", websocket = false) {
   const events = [];
@@ -53,6 +54,109 @@ function fixture(protocol = "openai", websocket = false) {
     },
   };
 }
+
+test("a downgraded Fast request retains separately priced Fast usage from a retry", async () => {
+  const meter = new RequestMeter({
+    requestId: "fast-test",
+    method: "POST",
+    endpoint: "responses",
+    protocol: "openai",
+    sink: { send: async () => {} },
+  });
+  const standard = {
+    input: "8",
+    output: "40",
+    cache_read: "0.4",
+    cache_write: "10",
+    cache_write_30m: "10",
+    cache_write_12h: "20",
+  };
+  const fast = {
+    input: "16",
+    output: "80",
+    cache_read: "0.8",
+    cache_write: "20",
+    cache_write_30m: "20",
+    cache_write_12h: "40",
+  };
+  meter.configure({
+    providers: [],
+    model_prices: [
+      {
+        provider_id: "provider",
+        model: "astra",
+        pricing: {
+          currency: "USD",
+          tiers: [
+            { ...standard, up_to_input_tokens: 272000, fast },
+            {
+              ...standard,
+              input: "16",
+              up_to_input_tokens: null,
+              fast: { ...fast, input: "32" },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  meter.upstreamRequest({ service_tier: "priority" });
+  meter.select({ providerId: "provider", credentialId: "key", model: "astra" });
+  const usage = (input_tokens) => ({
+    input_tokens,
+    output_tokens: 10,
+    input_tokens_details: {
+      cached_tokens: 10,
+      cache_write_tokens: 30,
+      cache_write_tokens_details: { ttl_30m_tokens: 10, ttl_12h_tokens: 20 },
+    },
+  });
+  const previous = {
+    attempt: 1,
+    duration_ms: 40,
+    requested_service_tier: "priority",
+    usage: null,
+    service_tier: undefined,
+  };
+  previous.usage = await retryResponseUsage(
+    Response.json({ service_tier: "priority", usage: usage(272001) }),
+    "openai",
+    {
+      onServiceTier: (tier) => {
+        previous.service_tier = tier;
+      },
+    },
+  );
+  meter.recordAttempts([
+    previous,
+    { attempt: 2, duration_ms: 50, requested_service_tier: "priority" },
+  ]);
+  meter.observe(
+    { type: "response.created", response: { service_tier: "priority" } },
+    "",
+    1200,
+    "upstream",
+  );
+  meter.observe(
+    {
+      type: "response.completed",
+      response: { service_tier: "default", usage: usage(272000) },
+    },
+    "",
+    1201,
+    "upstream",
+  );
+  const event = meter.finish("success", 200);
+  const [retry, final] = event.attempts;
+  assert.equal(retry.service_tier, "priority");
+  assert.equal(retry.billing.tier_index, 1);
+  assert.equal(retry.billing.input_nano, (272001 - 40) * 32000);
+  assert.equal(retry.billing.cache_write_nano, (10 * 20 + 20 * 40) * 1000);
+  assert.equal(final.service_tier, "default");
+  assert.equal(final.billing.tier_index, 0);
+  assert.equal(final.billing.input_nano, (272000 - 40) * 8000);
+  assert.equal(final.billing.cache_write_nano, (10 * 10 + 20 * 20) * 1000);
+});
 
 function sseFixture(protocol = "openai", status = 200) {
   const result = fixture(protocol);
@@ -719,23 +823,35 @@ test("interleaved WebSocket generations measure first response from each request
   const frame = { model: "model", payload: { model: "model" } };
   const first = await usage.start("connection", frame, 1000);
   const second = await usage.start("connection", frame, 2000);
-  usage.observe({ type: "response.created", response: { id: "first" } }, 3200);
-  usage.observe({ type: "response.created", response: { id: "second" } }, 3500);
-  usage.observe(
+  usage.sentCreate(frame, "model", first);
+  usage.sentCreate(frame, "model", second);
+  await usage.observe(
+    { type: "response.created", response: { id: "first" } },
+    3200,
+    "connection",
+  );
+  await usage.observe(
+    { type: "response.created", response: { id: "second" } },
+    3500,
+    "connection",
+  );
+  await usage.observe(
     {
       type: "response.custom_tool_call_input.delta",
       response_id: "first",
       delta: "print(1)",
     },
     8679,
+    "connection",
   );
-  usage.observe(
+  await usage.observe(
     {
       type: "response.output_text.delta",
       response_id: "second",
       delta: "Hello",
     },
     9000,
+    "connection",
   );
   assert.equal(first.checkpoint().first_response_ms, 2200);
   assert.equal(first.checkpoint().ttft_ms, 7679);

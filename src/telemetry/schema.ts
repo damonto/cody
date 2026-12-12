@@ -24,9 +24,11 @@ const metadataString = z
   .refine((value) => value.trim() !== "");
 const inferenceMetadataSchema = z.object({
   model: metadataString.optional(),
+  effective_reasoning_effort: metadataString.optional(),
+  service_tier: metadataString.optional(),
   reasoning: z
     .object({
-      effort: metadataString.optional(),
+      effort: z.union([metadataString, tokenCountSchema]).optional(),
       mode: metadataString.optional(),
       budget_tokens: z
         .number()
@@ -83,6 +85,7 @@ const usageEventSchema = z
     request_id: z.string().min(1),
     connection_id: z.string().nullable(),
     response_id: z.string().nullable(),
+    background_deadline_at: z.number().int().positive().optional(),
     started_at: z.number().int(),
     finished_at: nullableNumber,
     client_id: z.string(),
@@ -122,6 +125,8 @@ const usageEventSchema = z
       z.object({
         attempt: z.number(),
         codex_auth_mode: z.enum(["native", "siwc"]).optional(),
+        requested_service_tier: metadataString.optional(),
+        service_tier: metadataString.optional(),
         status: nullableNumber,
         duration_ms: z.number(),
         retry_delay_ms: nullableNumber,

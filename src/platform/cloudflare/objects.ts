@@ -28,8 +28,33 @@ import { ResponsesWebSocketProxyCore } from "../../gateway/websocket/responses-w
 import type { AccountCommand } from "../../providers/oauth/commands.ts";
 import { ProviderOAuthAccountCore } from "../../providers/oauth/account.ts";
 import { UsageOutboxCore } from "../../telemetry/outbox.ts";
+import {
+  BackgroundResponseCore,
+  type BackgroundBinding,
+} from "../../gateway/http/background-store.ts";
+import type { UsageEvent } from "../../telemetry/types.ts";
 
 import type { SessionAffinityResolveOptions } from "../bindings.ts";
+
+export class BackgroundResponse extends DurableObject<Env> {
+  private readonly core: BackgroundResponseCore;
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.core = new BackgroundResponseCore(ctx, env);
+  }
+  register(binding: BackgroundBinding) {
+    return this.core.register(binding);
+  }
+  read() {
+    return this.core.read();
+  }
+  finish(event: UsageEvent) {
+    return this.core.finish(event);
+  }
+  override alarm() {
+    return this.core.alarm();
+  }
+}
 
 /** One object per client connection; WebSocket hibernation delivers socket events. */
 export class ResponsesWebSocketProxy extends DurableObject<Env> {

@@ -5,9 +5,11 @@ import type {
   modelPriceSchema,
   priceTierSchema,
   reportingSchema,
+  tokenRatesSchema,
 } from "./schema.ts";
 
 export type PriceTier = z.infer<typeof priceTierSchema>;
+export type TokenRates = z.infer<typeof tokenRatesSchema>;
 export type ModelPrice = z.infer<typeof modelPriceSchema>;
 export type ReportingConfig = z.infer<typeof reportingSchema>;
 

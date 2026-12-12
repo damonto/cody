@@ -38,7 +38,14 @@ export function inferenceAliases(path: InferencePath): string[] {
     : [`/${path}`, `/v1/${path}`];
 }
 
-export type HttpExecutionEndpoint = InferencePath;
+export type HttpExecutionEndpoint = InferencePath | BackgroundResponseEndpoint;
+export type BackgroundResponseEndpoint =
+  "responses/retrieve" | "responses/cancel";
+
+export const BACKGROUND_RESPONSE_ID_PATTERN = "[A-Za-z0-9_-]{1,256}";
+const backgroundPath = new RegExp(
+  `^/(?:v1/)?responses/(${BACKGROUND_RESPONSE_ID_PATTERN})(/cancel)?$`,
+);
 
 const HTTP_EXECUTION_ENDPOINTS = new Map<string, HttpExecutionEndpoint>([
   ...INFERENCE_PATHS.flatMap((path) =>
@@ -53,13 +60,21 @@ const HTTP_EXECUTION_ENDPOINTS = new Map<string, HttpExecutionEndpoint>([
 export function httpExecutionEndpoint(
   request: Request,
 ): HttpExecutionEndpoint | undefined {
-  return request.method === "POST"
-    ? HTTP_EXECUTION_ENDPOINTS.get(new URL(request.url).pathname)
-    : undefined;
+  const pathname = new URL(request.url).pathname;
+  if (request.method === "POST") {
+    const endpoint = HTTP_EXECUTION_ENDPOINTS.get(pathname);
+    if (endpoint) return endpoint;
+  }
+  const match = backgroundPath.exec(pathname);
+  if (match?.[2] && request.method === "POST") return "responses/cancel";
+  if (match && !match[2] && request.method === "GET")
+    return "responses/retrieve";
+  return undefined;
 }
 
 /** Every endpoint the gateway routes, including the non-inference ones. */
-export type GatewayEndpoint = "models" | "health" | "sessions" | InferencePath;
+export type GatewayEndpoint =
+  "models" | "health" | "sessions" | HttpExecutionEndpoint;
 
 // The dialect each endpoint is defined in. `undefined` marks the endpoints that
 // belong to neither dialect, where the client's own identity decides.
@@ -67,6 +82,8 @@ const ENDPOINT_PROTOCOLS: Record<GatewayEndpoint, ApiProtocol | undefined> = {
   messages: ApiProtocol.Anthropic,
   "messages/count_tokens": ApiProtocol.Anthropic,
   responses: ApiProtocol.Openai,
+  "responses/retrieve": ApiProtocol.Openai,
+  "responses/cancel": ApiProtocol.Openai,
   "responses/compact": ApiProtocol.Openai,
   "alpha/search": ApiProtocol.Openai,
   "chat/completions": ApiProtocol.Openai,

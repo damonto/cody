@@ -174,6 +174,10 @@ test("comparison includes every differing field without turning missing fields i
 
 test("metadata extracts dialect fields without defaults, budget conversion or sensitive content", () => {
   assert.deepEqual(
+    inferenceMetadata({ reasoning: { effort: 8192 } }, "openai"),
+    { reasoning: { effort: 8192 } },
+  );
+  assert.deepEqual(
     inferenceMetadata(
       { model: "m", reasoning_effort: "xhigh", input: "private" },
       "openai",
@@ -371,33 +375,40 @@ test("WebSocket turns keep distinct reasoning and response identities", async ()
   );
   await usage.select(first, context, selected);
   await usage.select(second, context, selected);
-  usage.observe(
+  const frame = { model: "alias", payload: { model: "alias" } };
+  usage.sentCreate(frame, "real-model", first);
+  usage.sentCreate(frame, "real-model", second);
+  await usage.observe(
     {
       type: "response.created",
       response: { id: "first", model: "real-model" },
     },
     3000,
+    "connection",
   );
-  usage.observe(
+  await usage.observe(
     {
       type: "response.created",
       response: { id: "second", model: "real-model" },
     },
     3001,
+    "connection",
   );
-  usage.observe(
+  await usage.observe(
     {
       type: "response.completed",
       response: { id: "second", reasoning: { effort: "low" } },
     },
     4000,
+    "connection",
   );
-  usage.observe(
+  await usage.observe(
     {
       type: "response.completed",
       response: { id: "first", reasoning: { effort: "low" } },
     },
     5000,
+    "connection",
   );
   assert.deepEqual(compareUpstream(first.checkpoint().upstream_observation), {
     model: "match",

@@ -10,10 +10,14 @@ import {
   ContextSource,
 } from "./values.ts";
 import { UsageStatus, BillingStatus } from "../billing/values.ts";
-import { type ApiProtocol } from "../gateway/protocol-values.ts";
+import { ApiProtocol } from "../gateway/protocol-values.ts";
 import type { TerminalRequestOutcome } from "./values.ts";
 
-import { calculateCost, emptyCost } from "../billing/calculate.ts";
+import {
+  calculateCost,
+  emptyCost,
+  servicePricing,
+} from "../billing/calculate.ts";
 import {
   USAGE_FIELDS,
   IMAGE_USAGE_FIELDS,
@@ -52,6 +56,15 @@ export interface MeterTarget {
   model: string;
 }
 
+/** The selected identities and rates needed by a WebSocket successor. */
+export interface MeterSelection {
+  clientId: string;
+  target: MeterTarget;
+  configRevision: number | null;
+  contextWindow: number | null;
+  price: ModelPrice | undefined;
+}
+
 export interface MeterAttempt {
   codex_auth_mode?: "native" | "siwc" | undefined;
   attempt: number;
@@ -60,6 +73,8 @@ export interface MeterAttempt {
   retry_delay_ms?: number;
   retry_diagnostic?: AttemptRecord["retry_diagnostic"];
   usage?: NormalizedUsage | null;
+  requested_service_tier?: string | undefined;
+  service_tier?: string | undefined;
 }
 
 interface MeterOptionsBase {
@@ -76,6 +91,12 @@ interface HttpMeterOptions extends MeterOptionsBase {
   endpoint: MeteredInferencePath;
   method: "POST";
   websocket?: false;
+  resumeBackground?: BackgroundUsageCheckpoint;
+}
+
+export interface BackgroundUsageCheckpoint {
+  event: UsageEvent;
+  price: ModelPrice | undefined;
 }
 
 interface WebSocketMeterOptions extends MeterOptionsBase {
@@ -117,7 +138,7 @@ export class RequestMeter {
   private upstreamResponse:
     { response: Response; detectFormat: boolean } | undefined;
   private readonly terminalMetadataFields = new Set<
-    "model" | keyof ReasoningMetadata
+    "model" | "service_tier" | keyof ReasoningMetadata
   >();
 
   constructor(private readonly options: MeterOptions) {
@@ -131,6 +152,16 @@ export class RequestMeter {
     }
     this.now = options.now ?? Date.now;
     this.accumulator = new UsageAccumulator(options.protocol, options.endpoint);
+    if (!options.websocket && options.resumeBackground) {
+      const { event, price } = options.resumeBackground;
+      this.data = {
+        ...structuredClone(event),
+        upstream_model: event.upstream_model ?? event.model,
+      };
+      this.price = price;
+      this.accumulator.add(event.usage.raw);
+      return;
+    }
     this.data = {
       schema_version: 2,
       sequence: 0,
@@ -209,11 +240,37 @@ export class RequestMeter {
   checkpoint(): UsageEvent {
     return structuredClone({
       ...this.data,
-      usage: this.accumulator.snapshot(this.price),
+      usage: this.accumulator.snapshot(this.price, this.pricingMode()),
     });
   }
 
+  markBackground(deadline: number): void {
+    this.data.background_deadline_at = deadline;
+  }
+
+  backgroundCheckpoint(
+    responseId: string,
+    stream: boolean,
+  ): BackgroundUsageCheckpoint {
+    this.data.response_id = responseId;
+    if (stream) this.data.transport = UsageTransport.Sse;
+    return { event: this.checkpoint(), price: this.price };
+  }
+
+  handoffBackground(): void {
+    this.wrapped = true;
+  }
+
+  private pricingMode(
+    requested = this.data.upstream_observation?.request.service_tier,
+    observed = this.data.upstream_observation?.response.service_tier,
+  ) {
+    if (this.options.protocol !== ApiProtocol.Openai) return "standard";
+    return servicePricing(this.price, requested, observed);
+  }
+
   configure(config: GatewayConfig): void {
+    if (this.finished || this.data.sequence !== 0) return;
     this.config = config;
     this.data.config_revision = config.revision ?? null;
     this.selectPrice();
@@ -269,6 +326,13 @@ export class RequestMeter {
       response.model = metadata.model;
       if (terminal) this.terminalMetadataFields.add("model");
     }
+    if (
+      metadata.service_tier !== undefined &&
+      (terminal || !this.terminalMetadataFields.has("service_tier"))
+    ) {
+      response.service_tier = metadata.service_tier;
+      if (terminal) this.terminalMetadataFields.add("service_tier");
+    }
     if (!metadata.reasoning) return;
     const observeReasoning = <Field extends keyof ReasoningMetadata>(
       field: Field,
@@ -286,7 +350,22 @@ export class RequestMeter {
     REASONING_METADATA_FIELDS.forEach(observeReasoning);
   }
 
-  select(target: MeterTarget): void {
+  selection(): MeterSelection {
+    return {
+      clientId: this.data.client_id,
+      target: {
+        providerId: this.data.provider_id,
+        credentialId: this.data.credential_id,
+        model: this.data.upstream_model,
+        codexAuthMode: this.data.codex_auth_mode,
+      },
+      configRevision: this.data.config_revision,
+      contextWindow: this.data.context_window,
+      price: this.price,
+    };
+  }
+
+  select(target: MeterTarget, inherited?: MeterSelection): void {
     if (this.finished || this.data.sequence !== 0) return;
     this.data.provider_id = target.providerId;
     this.data.credential_id = target.credentialId;
@@ -294,7 +373,13 @@ export class RequestMeter {
     if (target.codexAuthMode) this.data.codex_auth_mode = target.codexAuthMode;
     else delete this.data.codex_auth_mode;
     this.data.model = target.model;
-    this.selectPrice();
+    if (inherited) {
+      this.data.client_id = inherited.clientId;
+      this.data.config_revision = inherited.configRevision;
+      this.data.context_window = inherited.contextWindow;
+      this.price = inherited.price;
+    } else this.selectPrice();
+    this.config = undefined;
     this.announceSelection();
   }
 
@@ -315,6 +400,12 @@ export class RequestMeter {
           : {}),
         usage: attempt.usage ?? null,
         billing: null,
+        ...(attempt.requested_service_tier === undefined
+          ? {}
+          : { requested_service_tier: attempt.requested_service_tier }),
+        ...(attempt.service_tier === undefined
+          ? {}
+          : { service_tier: attempt.service_tier }),
       }));
   }
 
@@ -397,6 +488,13 @@ export class RequestMeter {
       this.data.diagnostic_code = errorCode ?? "upstream_stream_error";
     } else if (
       this.data.outcome !== RequestOutcome.Failed &&
+      (type === "response.cancelled" ||
+        response?.status === "cancelled" ||
+        payload.status === "cancelled")
+    ) {
+      this.data.outcome = RequestOutcome.Cancelled;
+    } else if (
+      this.data.outcome !== RequestOutcome.Failed &&
       (type === "response.incomplete" ||
         response?.status === "incomplete" ||
         payload.status === "incomplete")
@@ -425,7 +523,8 @@ export class RequestMeter {
       outcome === RequestOutcome.Failed
     )
       this.data.outcome = outcome;
-    const usage = this.accumulator.snapshot(this.price);
+    const mode = this.pricingMode();
+    const usage = this.accumulator.snapshot(this.price, mode);
     this.data.context_tokens = usage.tokens.input_tokens;
     this.data.context_source =
       usage.tokens.input_tokens === null
@@ -436,10 +535,13 @@ export class RequestMeter {
     try {
       this.data.billing =
         usage.status !== UsageStatus.Invalid
-          ? calculateCost(usage.tokens, this.price, version)
+          ? calculateCost(usage.tokens, this.price, version, mode)
           : emptyCost(BillingStatus.Unknown);
       const last = this.data.attempts.at(-1);
       if (last) {
+        const serviceTier =
+          this.data.upstream_observation?.response.service_tier;
+        if (serviceTier !== undefined) last.service_tier = serviceTier;
         last.usage = structuredClone(usage);
         last.billing = structuredClone(this.data.billing);
       }
@@ -462,11 +564,24 @@ export class RequestMeter {
           this.options.endpoint,
         );
         previousUsage.add(attempt.usage.raw);
-        attempt.usage = previousUsage.snapshot(this.price);
+        const attemptMode =
+          this.options.protocol === ApiProtocol.Openai
+            ? servicePricing(
+                this.price,
+                attempt.requested_service_tier,
+                attempt.service_tier,
+              )
+            : "standard";
+        attempt.usage = previousUsage.snapshot(this.price, attemptMode);
         attempt.billing =
           attempt.usage.status === UsageStatus.Invalid
             ? emptyCost(BillingStatus.Unknown)
-            : calculateCost(attempt.usage.tokens, this.price, version);
+            : calculateCost(
+                attempt.usage.tokens,
+                this.price,
+                version,
+                attemptMode,
+              );
         for (const field of USAGE_FIELDS) {
           const previous = attempt.usage.tokens[field];
           if (
@@ -518,6 +633,12 @@ export class RequestMeter {
           this.data.billing.status === BillingStatus.Complete
         )
           this.data.billing.status = BillingStatus.Partial;
+        else if (
+          attempt.billing.total_nano !== null &&
+          (this.data.billing.status === BillingStatus.Unpriced ||
+            this.data.billing.status === BillingStatus.Unknown)
+        )
+          this.data.billing.status = BillingStatus.Partial;
       }
     } catch {
       this.data.billing = emptyCost(BillingStatus.Unknown);
@@ -560,6 +681,7 @@ export class RequestMeter {
               this.observe(value, event, this.now(), source);
               if (
                 this.data.outcome === RequestOutcome.Failed ||
+                this.data.outcome === RequestOutcome.Cancelled ||
                 this.data.outcome === RequestOutcome.Incomplete
               )
                 streamOutcome = response.ok ? this.data.outcome : httpOutcome;

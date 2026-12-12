@@ -5,6 +5,43 @@ import {
 } from "../../tests/helpers/native-provider-fixtures";
 import { draftFixture, mockApi, type ConfigurationView } from "./fixtures";
 
+test("Fast multiplier seeds all context tiers and explicit rates are saved and previewed", async ({
+  page,
+}) => {
+  const initial = draftFixture();
+  const provider = initial.config.providers[0];
+  const model = provider.models[0];
+  const standard = initial.config.model_prices![0].pricing!.tiers;
+  const api = await mockApi(page, initial);
+  await page.goto(`/console/pricing?provider=${provider.id}&model=${model}`);
+  await page
+    .getByRole("button", { name: "Apply Fast multiplier to all tiers" })
+    .click();
+  await expect(
+    page.getByLabel("Fast input", { exact: true }).first(),
+  ).toHaveValue(String(Number(standard[0].input) * 2));
+  await page.getByLabel("Fast input", { exact: true }).first().fill("17");
+  await page
+    .getByRole("button", { name: "Save model price", exact: true })
+    .click();
+  await expect
+    .poll(
+      () =>
+        api.current().config.model_prices?.[0].pricing?.tiers[0].fast?.input,
+    )
+    .toBe("17");
+  const preview = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && request.url().endsWith("/pricing/preview"),
+  );
+  await page.getByRole("button", { name: "Test pricing" }).click();
+  await page.getByLabel("Use Fast prices").check();
+  await page.getByRole("button", { name: "Calculate cost" }).click();
+  expect((await preview).postDataJSON()).toMatchObject({
+    service_tier: "fast",
+  });
+});
+
 for (const format of ["openai", "anthropic"] as const) {
   test(`${format}: native pricing saves the matching durations and previews them`, async ({
     page,

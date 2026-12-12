@@ -36,6 +36,14 @@ const unsupportedTools = new Set([
   "mcp",
   "tool_search",
   "programmatic_tool_calling",
+  "video_read",
+]);
+const unsupportedMedia = new Set([
+  "input_audio",
+  "input_video",
+  "input_video_reference",
+  "video_read_call",
+  "video_read_call_output",
 ]);
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -46,6 +54,86 @@ function invalid(param: string, message: string): never {
     "siwc_unsupported_capability",
     param,
   );
+}
+function validateTools(values: unknown, path: string): void {
+  const groups = [{ values, path }];
+  for (let group = groups.pop(); group; group = groups.pop()) {
+    if (!Array.isArray(group.values)) continue;
+    const groupPath = group.path;
+    group.values.forEach((tool: unknown, index: number) => {
+      if (!record(tool)) return;
+      const param = `${groupPath}[${index}]`;
+      if (typeof tool.type === "string" && unsupportedTools.has(tool.type))
+        invalid(param, `${tool.type} tools are unsupported`);
+      if (tool.type === "namespace")
+        groups.push({ values: tool.tools, path: `${param}.tools` });
+      if (
+        groupPath === "tools" &&
+        (tool.type === "function" || tool.type === "custom")
+      )
+        invalid(
+          param,
+          "group function/custom tools in namespaces or additional_tools input items",
+        );
+    });
+  }
+}
+
+function validateMedia(part: Record<string, unknown>, path: string): void {
+  if (typeof part.type === "string" && unsupportedMedia.has(part.type))
+    invalid(`${path}.type`, "audio/video inputs are unsupported");
+}
+
+function validateSiwcInput(input: unknown): void {
+  if (!Array.isArray(input)) return;
+  input.forEach((item: unknown, index: number) => {
+    if (!record(item)) return;
+    const path = `input[${index}]`;
+    if (item.role === "system")
+      invalid(`${path}.role`, "use instructions or developer messages");
+    if (item.type === "configuration_update")
+      invalid(`${path}.type`, "configuration_update is unsupported");
+    if (item.type === "additional_tools")
+      validateTools(item.tools, `${path}.tools`);
+    validateMedia(item, path);
+    const field =
+      item.type === "function_call_output" ||
+      item.type === "custom_tool_call_output"
+        ? "output"
+        : "content";
+    const parts = item[field];
+    if (Array.isArray(parts))
+      parts.forEach((part: unknown, partIndex: number) => {
+        if (record(part)) validateMedia(part, `${path}.${field}[${partIndex}]`);
+      });
+  });
+}
+
+function validateSiwcCapabilities(
+  body: Readonly<Record<string, unknown>>,
+): void {
+  validateTools(body.tools, "tools");
+  if (
+    record(body.tool_choice) &&
+    typeof body.tool_choice.type === "string" &&
+    unsupportedTools.has(body.tool_choice.type)
+  )
+    invalid("tool_choice", `${body.tool_choice.type} tools are unsupported`);
+  validateSiwcInput(body.input);
+}
+
+export function validateSiwcWebSocketFrame(
+  payload: Readonly<Record<string, unknown>>,
+): void {
+  if (payload.type === "response.steer") {
+    validateSiwcCapabilities(payload);
+    return;
+  }
+  validateSiwcRequest({
+    endpoint: "responses",
+    transport: ProviderTransport.Websocket,
+    payload,
+  });
 }
 export function validateSiwcRequest(
   input: CodexRequestPolicy | ProviderRequest,
@@ -69,55 +157,5 @@ export function validateSiwcRequest(
   if (!Array.isArray(body.input)) invalid("input", "input must be an array");
   for (const field of unsupportedFields)
     if (field in body) invalid(field, `${field} is unsupported`);
-  const tools = (values: unknown, path: string): void => {
-    const groups = [{ values, path }];
-    for (let group = groups.pop(); group; group = groups.pop()) {
-      if (!Array.isArray(group.values)) continue;
-      const groupPath = group.path;
-      group.values.forEach((tool: unknown, index: number) => {
-        if (!record(tool)) return;
-        const param = `${groupPath}[${index}]`;
-        if (typeof tool.type === "string" && unsupportedTools.has(tool.type))
-          invalid(param, `${tool.type} tools are unsupported`);
-        if (tool.type === "namespace")
-          groups.push({ values: tool.tools, path: `${param}.tools` });
-        if (
-          groupPath === "tools" &&
-          (tool.type === "function" || tool.type === "custom")
-        )
-          invalid(
-            param,
-            "group function/custom tools in namespaces or additional_tools input items",
-          );
-      });
-    }
-  };
-
-  tools(body.tools, "tools");
-  if (
-    record(body.tool_choice) &&
-    typeof body.tool_choice.type === "string" &&
-    unsupportedTools.has(body.tool_choice.type)
-  )
-    invalid("tool_choice", `${body.tool_choice.type} tools are unsupported`);
-  body.input.forEach((item: unknown, index: number) => {
-    if (!record(item)) return;
-    if (item.role === "system")
-      invalid(`input[${index}].role`, "use instructions or developer messages");
-    if (Array.isArray(item.content))
-      item.content.forEach((part: unknown, partIndex: number) => {
-        if (
-          record(part) &&
-          (part.type === "input_audio" || part.type === "input_video")
-        )
-          invalid(
-            `input[${index}].content[${partIndex}].type`,
-            "audio/video inputs are unsupported",
-          );
-      });
-    if (item.type === "additional_tools")
-      tools(item.tools, `input[${index}].tools`);
-    if (item.type === "configuration_update")
-      invalid(`input[${index}].type`, "configuration_update is unsupported");
-  });
+  validateSiwcCapabilities(body);
 }

@@ -178,6 +178,20 @@ test("a rewritten body falls back to serialization when the key is escaped", () 
   assert.deepEqual(JSON.parse(body), { model: "other", messages: [] });
 });
 
+test("the model rewrite uses the last effective key when an escaped key shadows a literal", () => {
+  const original = '{"model":"first","\\u006dodel":"alias","messages":[]}';
+  const payload = JSON.parse(original);
+  assert.equal(payload.model, "alias");
+  const body = upstreamBody(
+    new TextEncoder().encode(original),
+    payload,
+    "resolved",
+    true,
+    original,
+  );
+  assert.deepEqual(JSON.parse(body), { model: "resolved", messages: [] });
+});
+
 test("session identifiers use header, metadata, then search id precedence", () => {
   const headerRequest = new Request("https://gateway.example/v1/responses", {
     headers: { "session-id": " header-session ", "thread-id": "thread" },

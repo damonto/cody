@@ -14,6 +14,15 @@ import { zstdCompressSync } from "node:zlib";
 import type { HttpExecution } from "../../src/platform/cloudflare/http-execution.ts";
 import { RequestMeter } from "../../src/telemetry/meter.ts";
 import {
+  BackgroundResponse,
+  UsageOutbox,
+} from "../../src/platform/cloudflare/objects.ts";
+import {
+  requestDetail,
+  expirePendingRequests,
+} from "../../src/reporting/store.ts";
+import type { UsageEvent } from "../../src/telemetry/types.ts";
+import {
   parseConfig,
   loadConfig,
   clearConfigCacheForTests,
@@ -107,6 +116,202 @@ test("dispatch boundary includes registered HTTP routes and excludes other reque
       }),
     ),
   ).toBeUndefined();
+  expect(
+    httpExecutionEndpoint(
+      new Request("https://gateway.test/v1/responses/resp_123"),
+    ),
+  ).toBe("responses/retrieve");
+  expect(httpExecutionEndpoint(request("/v1/responses/resp_123/cancel"))).toBe(
+    "responses/cancel",
+  );
+});
+
+test("Responses media references pass through the HTTP executor byte for byte", async () => {
+  const body = JSON.stringify(
+    {
+      model: "model",
+      input: [
+        {
+          role: "user",
+          content: [
+            { type: "input_audio", audio_url: "data:audio/wav;base64,AA==" },
+            { type: "input_audio", file_id: "file_audio" },
+            {
+              type: "input_video_reference",
+              execution: "server",
+              file_id: "file_video",
+            },
+          ],
+        },
+      ],
+      tools: [{ type: "video_read", execution: "server" }],
+    },
+    null,
+    2,
+  );
+  const upstream = vi.fn(async (request: Request) => {
+    expect(await request.text()).toBe(body);
+    return Response.json({ id: "resp_media", status: "completed" });
+  });
+  vi.stubGlobal("fetch", upstream);
+  const response = await dispatch(request("/v1/responses", body));
+  expect(await response.json()).toEqual({
+    id: "resp_media",
+    status: "completed",
+  });
+  expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+test("background Responses survive a disconnect and deduplicate retrieval and cancellation", async () => {
+  const config = structuredClone(await loadConfig(env));
+  const provider = config.providers[0];
+  if (provider.type !== "ai_gateway") throw new Error("Expected AI Gateway");
+  provider.supports_background_responses = true;
+  config.api_keys.push({
+    id: "other",
+    api_key: "other-secret",
+    providers: [provider.id],
+  });
+  await setTestConfiguration(
+    env.CODY_DB,
+    "gateway-config",
+    JSON.stringify(config),
+  );
+  clearConfigCacheForTests();
+
+  const id = `resp_${crypto.randomUUID()}`;
+  const initial =
+    'data: {"type":"response.keepalive","id":"evt_keepalive"}\n\n' +
+    `event: response.created\ndata: ${JSON.stringify({ type: "response.created", response: { id, status: "in_progress" } })}\n\n`;
+  const completed = {
+    id,
+    object: "response",
+    status: "completed",
+    service_tier: "default",
+    usage: {
+      input_tokens: 3,
+      output_tokens: 1,
+      input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
+    },
+  };
+  const terminal = `data: ${JSON.stringify({ type: "response.completed", response: completed })}\n\n`;
+  let cancelledStream = false;
+  const upstream = vi.fn(async (input: Request) => {
+    expect(input.headers.get("authorization")).toBe("Bearer upstream-secret");
+    const url = new URL(input.url);
+    if (url.pathname === "/v1/responses") {
+      expect(await input.json()).toMatchObject({
+        background: true,
+        stream: true,
+      });
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(initial));
+          },
+          cancel() {
+            cancelledStream = true;
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    }
+    if (url.searchParams.get("stream")) {
+      expect(url.searchParams.get("starting_after")).toBe("3");
+      return new Response(terminal, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
+    return Response.json(completed);
+  });
+  vi.stubGlobal("fetch", upstream);
+  const finals: UsageEvent[] = [];
+  const enqueue = UsageOutbox.prototype.enqueue;
+  vi.spyOn(UsageOutbox.prototype, "enqueue").mockImplementation(function (
+    this: UsageOutbox,
+    input,
+  ) {
+    const event = input as UsageEvent;
+    if (event.phase === "finished" && event.response_id === id)
+      finals.push(event);
+    return enqueue.call(this, input);
+  });
+  const response = await dispatch(
+    request(
+      "/v1/responses",
+      '{"model":"model","background":true,"stream":true}',
+    ),
+  );
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  expect(new TextDecoder().decode((await reader.read()).value)).toBe(initial);
+  const background = env.BACKGROUND_RESPONSE.getByName(id);
+  const binding = await runInDurableObject(
+    background,
+    (instance: BackgroundResponse) => instance.read(),
+  );
+  expect(binding?.clientId).toBe("client");
+  await reader.cancel();
+  await expect.poll(() => cancelledStream).toBe(true);
+  expect(finals).toHaveLength(0);
+  const now = binding!.usage!.event.started_at;
+  await expect
+    .poll(() => requestDetail(env.CODY_DB, binding!.requestId))
+    .toMatchObject({ outcome: "pending" });
+  await expirePendingRequests(env.CODY_DB, 15 * 60_000, now + 60 * 60_000);
+  expect(await requestDetail(env.CODY_DB, binding!.requestId)).toMatchObject({
+    outcome: "pending",
+  });
+  const retrieve = (suffix = "", key = "client-secret", method = "GET") =>
+    dispatch(
+      new Request(`https://gateway.test/v1/responses/${id}${suffix}`, {
+        method,
+        headers: { "x-api-key": key },
+      }),
+    );
+  expect((await retrieve("", "other-secret")).status).toBe(404);
+  const foreignContinuation = await dispatch(
+    new Request("https://gateway.test/responses", {
+      method: "POST",
+      headers: {
+        "x-api-key": "other-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ model: "model", previous_response_id: id }),
+    }),
+  );
+  expect(foreignContinuation.status).toBe(404);
+  expect(upstream).toHaveBeenCalledTimes(1);
+  const [poll, cancel, resume] = await Promise.all([
+    retrieve(),
+    retrieve("/cancel", "client-secret", "POST"),
+    retrieve("?stream=true&starting_after=3"),
+  ]);
+  expect(await poll.json()).toEqual(completed);
+  expect(await cancel.json()).toEqual(completed);
+  expect(await resume.text()).toBe(terminal);
+  await expect.poll(() => finals.length).toBeGreaterThan(0);
+  expect(finals[0]).toMatchObject({
+    request_id: binding!.requestId,
+    response_id: id,
+    outcome: "success",
+    usage: { tokens: { input_tokens: 3 } },
+  });
+  expect(
+    finals.every(
+      (event) => JSON.stringify(event) === JSON.stringify(finals[0]),
+    ),
+  ).toBe(true);
+  await expect
+    .poll(() =>
+      runInDurableObject(
+        background,
+        async (_instance, state) =>
+          (await state.storage.get<{ delivered?: boolean }>("binding"))
+            ?.delivered,
+      ),
+    )
+    .toBe(true);
 });
 
 test("real execution DO authenticates and preserves raw request, query and upstream response", async () => {

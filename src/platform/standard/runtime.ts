@@ -11,6 +11,10 @@ import { accountCommandSchema } from "../../providers/oauth/commands.ts";
 import { readAccountSnapshot } from "../../providers/oauth/reads.ts";
 import { equalSecret } from "../../shared/equal-secret.ts";
 import { UsageOutboxCore } from "../../telemetry/outbox.ts";
+import {
+  BackgroundResponseCore,
+  type BackgroundResponseObject,
+} from "../../gateway/http/background-store.ts";
 import type {
   Bindings,
   HealthObject,
@@ -269,6 +273,16 @@ export async function createRuntime(
       (ctx) => new UsageOutboxCore(ctx, env),
       (call): UsageOutboxObject => ({
         enqueue: (...args) => call((core) => core.enqueue(...args)),
+      }),
+      { backend: new SqlObjectBackend(db), alarms: true },
+    ),
+    BACKGROUND_RESPONSE: objects.namespace(
+      "background-response",
+      (ctx) => new BackgroundResponseCore(ctx, env),
+      (call): BackgroundResponseObject => ({
+        register: (binding) => call((core) => core.register(binding)),
+        read: () => call((core) => core.read()),
+        finish: (event) => call((core) => core.finish(event)),
       }),
       { backend: new SqlObjectBackend(db), alarms: true },
     ),

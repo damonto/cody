@@ -12,6 +12,7 @@ export function requestDetails(event: UsageEvent): string {
     codex_auth_mode: event.codex_auth_mode,
     reported_model: event.reported_model,
     upstream_observation: event.upstream_observation,
+    background_deadline_at: event.background_deadline_at,
     method: event.method,
     diagnostic_code: event.diagnostic_code,
     context_source: event.context_source,
@@ -41,6 +42,8 @@ export function attemptDetails(attempt: AttemptRecord): string {
     retry_delay_ms: attempt.retry_delay_ms,
     retry_diagnostic: attempt.retry_diagnostic,
     codex_auth_mode: attempt.codex_auth_mode,
+    requested_service_tier: attempt.requested_service_tier,
+    service_tier: attempt.service_tier,
     usage: attempt.usage,
     billing: attempt.billing,
   });
@@ -61,6 +64,11 @@ export function hydrateRequest(
     request_id: row.request_id,
     connection_id: details.connection_id ?? null,
     response_id: details.response_id ?? null,
+    ...(details.background_deadline_at === undefined
+      ? {}
+      : {
+          background_deadline_at: details.background_deadline_at,
+        }),
     started_at: row.started_at,
     finished_at: row.finished_at,
     client_id: row.client_id,

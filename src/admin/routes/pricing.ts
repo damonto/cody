@@ -42,7 +42,9 @@ export const pricingRoutes = new Hono<AdminContext>()
   .post("/preview", validate("json", previewSchema), (c) => {
     const input = c.req.valid("json");
     try {
-      return c.json(calculateCost(input.usage, input.price));
+      return c.json(
+        calculateCost(input.usage, input.price, null, input.service_tier),
+      );
     } catch {
       throw new HTTPException(400, {
         message: "The calculated cost exceeds supported monetary precision",

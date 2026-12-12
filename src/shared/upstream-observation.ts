@@ -1,6 +1,6 @@
 /** Explicit wire metadata only; no model defaults or token-based inference. */
 export interface ReasoningMetadata {
-  effort?: string | undefined;
+  effort?: string | number | undefined;
   mode?: string | undefined;
   budget_tokens?: number | undefined;
 }
@@ -8,6 +8,8 @@ export interface ReasoningMetadata {
 export interface InferenceMetadata {
   model?: string | undefined;
   reasoning?: ReasoningMetadata | undefined;
+  effective_reasoning_effort?: string | undefined;
+  service_tier?: string | undefined;
 }
 
 export interface UpstreamObservation {
@@ -62,8 +64,12 @@ export function compareUpstream(
     request?.model || undefined,
     response?.model || undefined,
   );
+  const requestedReasoning = {
+    ...request?.reasoning,
+    effort: request?.effective_reasoning_effort ?? request?.reasoning?.effort,
+  };
   const reasoningFields = REASONING_METADATA_FIELDS.filter(
-    (field) => request?.reasoning?.[field] !== undefined,
+    (field) => requestedReasoning[field] !== undefined,
   );
   let reasoning: MetadataComparison = reasoningFields.length
     ? "match"
@@ -71,7 +77,7 @@ export function compareUpstream(
   for (const field of reasoningFields) {
     const result = compare(
       field,
-      request?.reasoning?.[field],
+      requestedReasoning[field],
       response?.reasoning?.[field],
     );
     if (

@@ -2,6 +2,7 @@ import { MAX_WEBSOCKET_UPGRADE_ERROR_BYTES } from "../../shared/payload-limits.t
 import { Buffer } from "node:buffer";
 import { BodyTooLargeError, readBodyWithinLimit } from "../http/body.ts";
 import { codexTurnMetadata } from "../sessions/codex-metadata.ts";
+import { rewriteModel } from "../http/model-rewrite.ts";
 import { upstreamErrorStatus } from "../../shared/upstream-error.ts";
 const UPSTREAM_ERROR_TIMEOUT_MS = 10_000;
 const MAX_CLOSE_REASON_BYTES = 123;
@@ -19,6 +20,7 @@ export interface ResponseCreateFrame {
 
 export type ClientFrame =
   | { kind: "other" }
+  | { kind: "response_steer"; payload: JsonObject }
   | { kind: "invalid_response_create" }
   | { kind: "response_create"; frame: ResponseCreateFrame };
 
@@ -45,6 +47,8 @@ export function parseObject(text: string): JsonObject | undefined {
 
 export function clientFrame(text: string): ClientFrame {
   const payload = parseObject(text);
+  if (payload?.type === "response.steer")
+    return { kind: "response_steer", payload };
   if (!payload || payload.type !== "response.create") {
     return { kind: "other" };
   }
@@ -75,7 +79,7 @@ export function rewriteResponseCreate(
 ): string {
   return frame.model === upstreamModel
     ? original
-    : JSON.stringify({ ...frame.payload, model: upstreamModel });
+    : rewriteModel(original, frame.payload, upstreamModel);
 }
 
 export function messageBytes(value: unknown): number {

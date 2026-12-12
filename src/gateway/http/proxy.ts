@@ -1,7 +1,10 @@
 import { codexHealthProviderId } from "../../providers/codex/health-scope.ts";
 import { isCodexClientRequest } from "../../shared/codex-client.ts";
 import { executeInferenceAttempt } from "./inference-attempt.ts";
-import { inferenceMetadata } from "../../telemetry/inference-metadata.ts";
+import {
+  inferenceMetadata,
+  responsesEffortUpdate,
+} from "../../telemetry/inference-metadata.ts";
 import { unavailableInference } from "./inference-unavailable.ts";
 import {
   ProviderAvailabilityReason,
@@ -14,6 +17,7 @@ import { ProviderTransport } from "../../providers/transport-values.ts";
 
 import type { Bindings } from "../../platform/bindings.ts";
 import type { ClientApiKeyConfig, GatewayConfig } from "../../config/types.ts";
+import { ProviderType } from "../../config/values.ts";
 import { ProviderRequestError } from "../../providers/errors.ts";
 import { prepareProviderRequest } from "../../providers/index.ts";
 import { OAuthError } from "../../providers/oauth/schema.ts";
@@ -34,6 +38,7 @@ import {
   type HealthExecutionContext,
 } from "../health/health.ts";
 import { requestProtocol, type InferencePath } from "../protocol.ts";
+import { ApiProtocol } from "../protocol-values.ts";
 
 import {
   credentialKey,
@@ -55,6 +60,13 @@ import {
 } from "./upstream-log.ts";
 
 import { prepareInferenceInput, upstreamBody } from "./inference-input.ts";
+import {
+  acceptBackgroundResponse,
+  backgroundNotFound,
+  boundBackgroundTarget,
+  readBackgroundBinding,
+} from "./background-responses.ts";
+import { BACKGROUND_PENDING_MS } from "./background-store.ts";
 import {
   MAX_INFERENCE_BODY_BYTES,
   requestBodyLimit,
@@ -89,10 +101,83 @@ export async function handleInference(
     originalText,
     payload,
     sessionId,
-    route,
+    route: inferredRoute,
     candidateProviders,
   } = input;
   const protocol = requestProtocol(request, upstreamPath);
+  const responses =
+    upstreamPath === "responses" && protocol === ApiProtocol.Openai;
+  const background = responses && payload.background === true;
+  let route = inferredRoute;
+  if (background) {
+    if (!env.BACKGROUND_RESPONSE)
+      return apiError(
+        protocol,
+        503,
+        "Background response state is unavailable",
+        {
+          code: "background_state_unavailable",
+          requestId,
+        },
+      );
+    route = {
+      ...route,
+      targets: route.targets.filter(
+        ({ provider }) =>
+          provider.type === ProviderType.AiGateway &&
+          provider.supports_background_responses,
+      ),
+    };
+    if (!route.targets.length)
+      return apiError(
+        protocol,
+        400,
+        "Background Responses are unavailable for this route",
+        {
+          code: "background_unsupported",
+          param: "background",
+          requestId,
+        },
+      );
+  }
+  if (responses && typeof payload.previous_response_id === "string") {
+    try {
+      const binding = await readBackgroundBinding(
+        env,
+        payload.previous_response_id,
+      );
+      if (binding) {
+        const pinned = await boundBackgroundTarget(
+          env,
+          config,
+          client,
+          binding,
+        );
+        if (!pinned) return backgroundNotFound(requestId);
+        route = {
+          ...route,
+          targets: route.targets
+            .filter(
+              ({ provider, credentials }) =>
+                provider.id === pinned.provider.id &&
+                credentials.some(({ id }) => id === pinned.credential.id),
+            )
+            .map((target) => ({ ...target, credentials: [pinned.credential] })),
+        };
+        if (!route.targets.length) return backgroundNotFound(requestId);
+      } else if (background) return backgroundNotFound(requestId);
+    } catch {
+      return apiError(
+        protocol,
+        503,
+        "Background response state is unavailable",
+        {
+          code: "background_state_unavailable",
+          requestId,
+        },
+      );
+    }
+  }
   // Native account limits may switch within the selected provider before output.
   const excludedCredentials = new Set<string>();
   const proxySwitches = new Set<string>();
@@ -268,10 +353,15 @@ export async function handleInference(
       model: upstreamModel,
       codexAuthMode: prepared.codexMode,
     };
-    meter?.upstreamRequest(
+    const metadata =
       prepared.inferenceMetadata ??
-        inferenceMetadata({ ...payload, model: upstreamModel }, protocol),
-    );
+      inferenceMetadata({ ...payload, model: upstreamModel }, protocol);
+    if (!prepared.inferenceMetadata && responses) {
+      const update = responsesEffortUpdate(payload.input);
+      if (update !== undefined) metadata.effective_reasoning_effort = update;
+    }
+    meter?.upstreamRequest(metadata);
+    if (background) meter?.markBackground(Date.now() + BACKGROUND_PENDING_MS);
     // Freeze the selection only after provider-owned quota handling permits output.
     if (!prepared.accountSwitching) meter?.select(meterTarget);
     headers.delete("content-length");
@@ -306,6 +396,8 @@ export async function handleInference(
       retryOptions,
       accountDeadline,
       meter,
+      requestedServiceTier: metadata.service_tier,
+      background,
     });
     for (const attempt of result.attempts) {
       logicalAttempts.push({
@@ -458,6 +550,16 @@ export async function handleInference(
         ),
       );
     }
+    if (background && upstreamResponse.ok)
+      return acceptBackgroundResponse({
+        env,
+        clientId: client.id,
+        target,
+        requestId,
+        requestSignal: request.signal,
+        response: upstreamResponse,
+        meter,
+      });
     return (
       meter?.passthroughResponse(
         upstreamResponse,

@@ -85,6 +85,11 @@ export function gatewayHandler(
         : "/sessions";
       requestLog.set({ path: `${prefix}/{session_id}` });
     }
+    if (endpoint === "responses/retrieve" || endpoint === "responses/cancel") {
+      const prefix = incomingUrl.pathname.startsWith("/v1/") ? "/v1" : "";
+      const suffix = endpoint === "responses/cancel" ? "/cancel" : "";
+      requestLog.set({ path: `${prefix}/responses/{response_id}${suffix}` });
+    }
     const finish = (response: Response): Response => {
       requestLog.complete(response);
       return meter?.response(response) ?? response;

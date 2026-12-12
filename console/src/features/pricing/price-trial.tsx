@@ -69,9 +69,16 @@ export function PriceTrial({
   const [format, setFormat] = useState<CacheDurationFormat | undefined>(
     initialFormat,
   );
+  const [serviceTier, setServiceTier] = useState<"standard" | "fast">(
+    "standard",
+  );
   const preview = useMutation({
     mutationFn: (usage: TrialUsage) =>
-      read(rpc.pricing.preview.$post({ json: { price, usage } })),
+      read(
+        rpc.pricing.preview.$post({
+          json: { price, usage, service_tier: serviceTier },
+        }),
+      ),
   });
   const form = useAppForm({
     defaultValues: initialTrialUsage(initialFormat),
@@ -93,6 +100,19 @@ export function PriceTrial({
         void form.handleSubmit();
       }}
     >
+      {price.pricing?.tiers.some((tier) => tier.fast) && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={serviceTier === "fast"}
+            onChange={(event) => {
+              setServiceTier(event.target.checked ? "fast" : "standard");
+              preview.reset();
+            }}
+          />
+          Use Fast prices
+        </label>
+      )}
       {formats.length > 1 && (
         <Field>
           <FieldLabel htmlFor={formatId}>Cache duration format</FieldLabel>

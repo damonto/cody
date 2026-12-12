@@ -65,6 +65,7 @@ const nullableCounter = tokenCountSchema
   .transform((value) => value ?? null);
 export const previewSchema = z.strictObject({
   price: modelPriceSchema,
+  service_tier: z.enum(["standard", "fast"]).optional(),
   usage: z
     .strictObject({
       image_input_tokens: nullableCounter,

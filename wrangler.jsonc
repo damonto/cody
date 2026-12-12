@@ -64,6 +64,10 @@
   "durable_objects": {
     "bindings": [
       {
+        "name": "BACKGROUND_RESPONSE",
+        "class_name": "BackgroundResponse",
+      },
+      {
         "name": "HTTP_EXECUTION",
         "class_name": "HttpExecution",
       },
@@ -144,6 +148,7 @@
       "new_sqlite_classes": ["HttpExecution"],
     },
     { "tag": "v11", "deleted_classes": ["ConfigPublisher"] },
+    { "tag": "v12", "new_sqlite_classes": ["BackgroundResponse"] },
   ],
   "triggers": {
     "crons": ["17 * * * *"],
