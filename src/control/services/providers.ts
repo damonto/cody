@@ -10,17 +10,11 @@ import {
   nativeTypeSchema,
   providerInputSchema,
 } from "../resource-input.ts";
-import { ControlInputError, ControlNotFound, required } from "../errors.ts";
+import { ControlInputError, required } from "../errors.ts";
 import { providerTables } from "../repository.ts";
 import { live, ordered, providersFromEntities } from "../compiler.ts";
 import { maskSecrets } from "../secrets.ts";
-import {
-  put,
-  reorder,
-  replaceRoutes,
-  providerFor,
-  modelFor,
-} from "./shared.ts";
+import { put, reorder, replaceRoutes, providerFor } from "./shared.ts";
 
 type ProviderInput = z.infer<typeof providerInputSchema>;
 type CredentialInput = z.infer<typeof credentialInputSchema>;
@@ -51,16 +45,6 @@ const credentialFor = (
     providerFor(config, id).credentials.find((row) => row.id === credentialId),
     "Credential",
   );
-function ownedModel(
-  config: Parameters<typeof modelFor>[0],
-  id: string,
-  modelId: string,
-) {
-  const model = modelFor(config, modelId);
-  if (model.provider.id !== id)
-    throw new ControlNotFound("Provider model does not exist");
-  return { name: model.name, ...model.settings };
-}
 function editable(work: ConfigurationUnitOfWork, id: string) {
   const provider = providerEntity(work, id);
   if (provider.type !== "ai_gateway")
@@ -560,29 +544,5 @@ export class ProviderService {
         "Provider model",
       ),
     };
-  }
-  saveModel(
-    operation: ConfigurationOperation,
-    id: string,
-    modelId: string,
-    context: number | null,
-  ) {
-    return this.store.mutate(
-      operation,
-      (work) => {
-        const row = required(
-          live(work.rows.provider_models).find(
-            (row) => row.id === modelId && row.provider_id === id,
-          ),
-          "Provider model",
-        );
-        Object.assign(row, {
-          context_window: context,
-          version: work.version,
-          updated_at: work.now,
-        });
-      },
-      (config) => ownedModel(config, id, modelId),
-    );
   }
 }

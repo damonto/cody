@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { PriceForm } from "@/features/pricing/price-form";
+import { pricingView } from "@/features/pricing/pricing-view";
 
 export default function Pricing() {
   const configuration = usePricingResources();
@@ -33,6 +34,7 @@ export default function Pricing() {
   const models = provider?.models ?? [];
   const model =
     models.find((entry) => entry === search.get("model")) ?? models[0];
+  const { currentPrices, sources } = pricingView(config, provider?.id, model);
   return (
     <>
       <ResourceRefreshNotice resource={configuration} />
@@ -69,10 +71,7 @@ export default function Pricing() {
             {models.length > 0 && (
               <div className="rounded-xl border p-1.5">
                 {models.map((name) => {
-                  const price = config.prices?.find(
-                    (entry) =>
-                      entry.provider_id === provider.id && entry.model === name,
-                  );
+                  const price = currentPrices.get(name);
                   return (
                     <button
                       key={name}
@@ -107,9 +106,13 @@ export default function Pricing() {
           {model ? (
             <PriceForm
               key={`${provider.id}:${model}`}
-              snapshot={configuration.data}
-              providerId={provider.id}
+              version={config.version}
+              timeZone={config.reporting?.time_zone}
+              provider={provider}
+              price={currentPrices.get(model)}
+              sources={sources}
               model={model}
+              onConflict={configuration.refetch}
             />
           ) : (
             <Card className="shadow-none">

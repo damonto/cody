@@ -5,11 +5,14 @@ import type { QueryKey } from "@tanstack/react-query";
 import { useRetryableRequest } from "./use-retryable-request";
 
 /** Shared transport guarantees; each feature owns its resource and request body. */
-export function useConfigurationMutation<Input extends { version: number }>(
+export function useConfigurationMutation<
+  Input extends { version: number },
+  Item = unknown,
+>(
   affected: readonly QueryKey[] | ((input: Input) => readonly QueryKey[]),
   send: (
     input: Input & { operation_id: string },
-  ) => Promise<{ version: number; item: unknown }>,
+  ) => Promise<{ version: number; item: Item }>,
 ) {
   const client = useQueryClient();
   const prepare = useRetryableRequest<Input & { operation_id: string }>();

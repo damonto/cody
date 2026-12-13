@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { modelPricingBody } from "../../src/admin/schema";
 import {
   maskedConfigurationSchema,
   providerSchema,
@@ -28,8 +29,7 @@ export function resourceRequest(
     .replace("/console/api/", "")
     .split("/")
     .map(decodeURIComponent);
-  const [resource, id, child, childId] = parts;
-  const object = z.record(z.string(), z.unknown());
+  const [resource, id, child, childId, action] = parts;
   let item: unknown = null;
   const update = <T extends { id: string }>(items: T[], id: string, value: T) =>
     items.map((item) => (item.id === id ? value : item));
@@ -86,20 +86,27 @@ export function resourceRequest(
       );
     }
   } else if (resource === "providers" && child === "models") {
+    if (method !== "PUT" || action !== "pricing")
+      throw new Error(`Unexpected model mutation: ${method} ${pathname}`);
+    const { context_window, pricing } = modelPricingBody.parse(body);
     const provider = config.providers.find((item) => item.id === id)!;
-    const model = Object.entries(provider.model_settings ?? {}).find(
-      ([, value]) => value.id === childId,
-    )!;
-    const settings = object.parse(body.settings);
-    const [name, existing] = model;
-    const next = {
+    const [model, existing] = Object.entries(
+      provider.model_settings ?? {},
+    ).find(([, value]) => value.id === childId)!;
+    provider.model_settings![model] = {
       id: existing.id,
-      ...(typeof settings.context_window === "number"
-        ? { context_window: settings.context_window }
-        : {}),
+      context_window: context_window ?? undefined,
     };
-    provider.model_settings![name] = next;
-    item = next;
+    const prices = config.model_prices ?? [];
+    const previous = prices.find(
+      (row) => row.provider_id === id && row.model === model,
+    );
+    config.model_prices = prices.filter((row) => row !== previous);
+    const price = pricing
+      ? { ...previous, provider_id: id, model, pricing }
+      : null;
+    if (price) config.model_prices.push(price);
+    item = { context_window, price };
   } else if (child === "model-routes" || resource === "model-routes") {
     const routes = maskedConfigurationSchema.parse({
       ...config,
@@ -201,35 +208,6 @@ export function resourceRequest(
     } else {
       config.web_search = next.web_search;
       item = next.web_search;
-    }
-  } else if (resource === "model-prices") {
-    const provider = config.providers.find((item) =>
-      Object.values(item.model_settings ?? {}).some(
-        (settings) => settings.id === id,
-      ),
-    )!;
-    const model = Object.entries(provider.model_settings!).find(
-      ([, settings]) => settings.id === id,
-    )![0];
-    config.model_prices = config.model_prices?.filter(
-      (price) => price.provider_id !== provider.id || price.model !== model,
-    );
-    if (method !== "DELETE") {
-      const parsed = maskedConfigurationSchema.parse({
-        ...config,
-        model_prices: [
-          {
-            provider_id: provider.id,
-            model,
-            pricing: body.pricing,
-          },
-        ],
-      });
-      item = parsed.model_prices![0];
-      config.model_prices = [
-        ...(config.model_prices ?? []),
-        ...parsed.model_prices!,
-      ];
     }
   } else throw new Error(`Unexpected resource request: ${method} ${pathname}`);
   config.model_prices = config.model_prices?.filter((price) =>

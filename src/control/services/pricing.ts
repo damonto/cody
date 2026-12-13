@@ -1,13 +1,16 @@
 import type { ConfigurationOperation } from "../unit-of-work.ts";
-import type { z } from "zod";
-import type { modelPriceSchema } from "../../billing/schema.ts";
+import type { ModelPricing } from "../../billing/types.ts";
 import type { ControlStore } from "../store.ts";
 import { priceTables } from "../repository.ts";
 import { live, pricesFromEntities } from "../compiler.ts";
 import { required } from "../errors.ts";
 import { modelFor, put } from "./shared.ts";
 
-type Pricing = NonNullable<z.infer<typeof modelPriceSchema>["pricing"]>;
+interface ModelPricingInput {
+  context_window: number | null;
+  pricing: ModelPricing | null;
+}
+
 export class PricingService {
   constructor(private readonly store: ControlStore) {}
   list() {
@@ -27,24 +30,26 @@ export class PricingService {
       );
     });
   }
-  save(operation: ConfigurationOperation, id: string, pricing: Pricing) {
-    return this.write(operation, id, pricing);
-  }
-  remove(operation: ConfigurationOperation, id: string) {
-    return this.write(operation, id, null);
-  }
-  private write(
+  saveModelPricing(
     operation: ConfigurationOperation,
-    id: string,
-    pricing: Pricing | null,
+    providerId: string,
+    modelId: string,
+    { context_window, pricing }: ModelPricingInput,
   ) {
     return this.store.mutate(
       operation,
       (work) => {
         const model = required(
-          live(work.rows.provider_models).find((row) => row.id === id),
+          live(work.rows.provider_models).find(
+            (row) => row.id === modelId && row.provider_id === providerId,
+          ),
           "Provider model",
         );
+        Object.assign(model, {
+          context_window,
+          version: work.version,
+          updated_at: work.now,
+        });
         if (pricing === null) {
           work.rows.model_prices = work.rows.model_prices.filter(
             (row) => row.provider_model_id !== model.id,
@@ -61,15 +66,15 @@ export class PricingService {
         });
       },
       (config) => {
-        const model = modelFor(config, id);
+        const model = modelFor(config, modelId);
         const price = config.model_prices?.find(
           (row) =>
             row.provider_id === model.provider.id && row.model === model.name,
         );
-        if (!price) return null;
-        // Runtime version metadata is not part of the editable resource or its fingerprint.
+        const context_window = model.settings.context_window ?? null;
+        if (!price) return { context_window, price: null };
         const { version_id: _version, ...item } = price;
-        return item;
+        return { context_window, price: item };
       },
     );
   }

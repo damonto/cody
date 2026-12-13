@@ -4,6 +4,7 @@ import { CACHE_WRITE_DURATIONS } from "../../../../src/shared/cache-durations.ts
 import { read, rpc } from "@/lib/api";
 import { date, number } from "@/lib/format";
 import { DataTable, Empty, ErrorNotice, Loading } from "@/components/common";
+import { priceHistoryKey } from "./api";
 
 export function PriceHistory({
   providerId,
@@ -17,7 +18,7 @@ export function PriceHistory({
   timeZone?: string;
 }) {
   const history = useQuery({
-    queryKey: ["price-history", providerId, model],
+    queryKey: priceHistoryKey(providerId, model),
     queryFn: ({ signal }) =>
       read(
         rpc.pricing.history.$get(

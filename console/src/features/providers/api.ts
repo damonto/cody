@@ -117,22 +117,3 @@ export function useNativeProviderMutation(type: OAuthProviderConfig["type"]) {
     },
   );
 }
-export function useSaveModelSettings() {
-  return useConfigurationMutation<{
-    version: number;
-    providerId: string;
-    modelId: string;
-    context_window: number | null;
-  }>(
-    [resourceKeys.providers, resourceKeys.native],
-    ({ version, operation_id, providerId, modelId, context_window }) => {
-      const model = rpc.providers[":id"].models[":modelId"];
-      return read(
-        model.$put({
-          param: { id: providerId, modelId },
-          json: { version, operation_id, settings: { context_window } },
-        }),
-      );
-    },
-  );
-}

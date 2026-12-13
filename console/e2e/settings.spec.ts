@@ -36,45 +36,28 @@ test("reporting and search save independently without discarding another form's 
   expect(mock.calls).not.toContain("GET /console/api/config/archived");
 });
 
-test("model settings save independently without discarding edited prices", async ({
+test("context and rates commit in one model pricing request", async ({
   page,
 }) => {
   const mock = await mockApi(page);
+  const { version, config } = mock.current();
+  const provider = config.providers[0];
+  const modelId = provider.model_settings!["example-model"].id;
   await page.goto("/console/pricing");
   await page.getByLabel("Input", { exact: true }).nth(1).fill("8");
   await page.getByLabel("Context window (tokens)").fill("200000");
-  await page
-    .getByRole("button", { name: "Save model settings", exact: true })
-    .click();
-  await expect
-    .poll(
-      () =>
-        mock.current().config.providers[0].model_settings?.["example-model"]
-          .context_window,
-    )
-    .toBe(200000);
-  expect(mock.current().config.model_prices?.[0].pricing?.tiers[1].input).toBe(
-    "6",
-  );
-  await expect(page.getByLabel("Input", { exact: true }).nth(1)).toHaveValue(
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(() => mock.current().version).toBe(version + 1);
+  expect(mock.calls.filter((call) => call.startsWith("PUT "))).toEqual([
+    `PUT /console/api/providers/${provider.id}/models/${modelId}/pricing`,
+  ]);
+  expect(
+    mock.current().config.providers[0].model_settings!["example-model"]
+      .context_window,
+  ).toBe(200000);
+  expect(mock.current().config.model_prices![0].pricing!.tiers[1].input).toBe(
     "8",
   );
-  await page
-    .getByRole("button", { name: "Save model price", exact: true })
-    .click();
-  await expect
-    .poll(() => mock.current().config.model_prices?.[0].pricing?.tiers[1].input)
-    .toBe("8");
-  expect(
-    mock.calls.some((call) =>
-      /^PUT \/console\/api\/providers\/[^/]+\/models\//.test(call),
-    ),
-  ).toBe(true);
-  expect(
-    mock.calls.some((call) =>
-      call.startsWith("PUT /console/api/model-prices/"),
-    ),
-  ).toBe(true);
 });
 
 test("settings load their resources and invalidate only the changed setting", async ({
@@ -214,10 +197,7 @@ test("external price and context changes do not adopt a new version for old form
   await context.setOffline(true);
   await context.setOffline(false);
   await expect(
-    page.getByRole("button", { name: "Save model price", exact: true }),
-  ).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: "Save model settings", exact: true }),
+    page.getByRole("button", { name: "Save changes", exact: true }),
   ).toBeDisabled();
   await expect(page.getByLabel("Input", { exact: true }).nth(1)).toHaveValue(
     "8",

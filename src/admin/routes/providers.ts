@@ -1,12 +1,16 @@
 import { Hono, type Context } from "hono";
 import { controlStore, type AdminContext } from "../context.ts";
 import { operation } from "../configuration-resource.ts";
-import { configurationOperationSchema, versionSchema } from "../schema.ts";
+import {
+  configurationOperationSchema,
+  modelPricingBody,
+  versionSchema,
+} from "../schema.ts";
 import { validate } from "../validation.ts";
 import { ProviderService } from "../../control/services/providers.ts";
 import { z } from "zod";
 import { aiGatewayProviderSchema } from "../../config/schema.ts";
-import { tokenCountSchema } from "../../billing/schema.ts";
+import { PricingService } from "../../control/services/pricing.ts";
 import {
   credentialInputSchema,
   orderSchema,
@@ -26,11 +30,6 @@ const routesBody = configurationOperationSchema.extend({
   routes: aiGatewayProviderSchema.shape.model_routes.unwrap(),
 });
 const modelParams = z.object({ id: z.uuid(), modelId: z.uuid() });
-const modelBody = configurationOperationSchema.extend({
-  settings: z.strictObject({
-    context_window: tokenCountSchema.positive().nullable(),
-  }),
-});
 export const providerRoutes = new Hono<AdminContext>()
   .get("/", async (c) => {
     return c.json(await service(c).list());
@@ -199,17 +198,15 @@ export const providerRoutes = new Hono<AdminContext>()
     );
   })
   .put(
-    "/:id/models/:modelId",
+    "/:id/models/:modelId/pricing",
     validate("param", modelParams),
-    validate("json", modelBody),
+    validate("json", modelPricingBody),
     async (c) => {
+      const { id, modelId } = c.req.valid("param");
+      const input = c.req.valid("json");
+      const pricing = new PricingService(controlStore(c.env));
       return c.json(
-        await service(c).saveModel(
-          operation(c, c.req.valid("json")),
-          c.req.valid("param").id,
-          c.req.valid("param").modelId,
-          c.req.valid("json").settings.context_window,
-        ),
+        await pricing.saveModelPricing(operation(c, input), id, modelId, input),
       );
     },
   );

@@ -227,7 +227,7 @@ export async function mockApi(
       url.pathname === "/console/api/settings/web-search/reveal";
     if (
       ["POST", "PUT", "DELETE"].includes(request.method()) &&
-      /^\/console\/api\/(providers|native-providers|clients|proxy-groups|settings|model-prices|model-routes)(?:\/|$)/.test(
+      /^\/console\/api\/(providers|native-providers|clients|proxy-groups|settings|model-routes)(?:\/|$)/.test(
         url.pathname,
       ) &&
       !url.pathname.endsWith("/reveal") &&
@@ -527,7 +527,7 @@ export function isConfigurationMutation(request: {
   const path = new URL(request.url()).pathname;
   return (
     ["POST", "PUT", "DELETE"].includes(request.method()) &&
-    /^\/console\/api\/(providers|native-providers|clients|proxy-groups|settings|model-prices|model-routes)(?:\/|$)/.test(
+    /^\/console\/api\/(providers|native-providers|clients|proxy-groups|settings|model-routes)(?:\/|$)/.test(
       path,
     ) &&
     !path.endsWith("/reveal") &&

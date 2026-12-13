@@ -3,13 +3,21 @@ import { validCacheWriteUsage } from "../billing/cache-usage.ts";
 import { HealthScope } from "../gateway/health/values.ts";
 
 import { z } from "zod";
-import { modelPriceSchema, tokenCountSchema } from "../billing/schema.ts";
+import {
+  modelPriceSchema,
+  modelPricingSchema,
+  tokenCountSchema,
+} from "../billing/schema.ts";
 
 export const versionSchema = z.strictObject({
   version: tokenCountSchema,
 });
 export const configurationOperationSchema = versionSchema.extend({
   operation_id: z.uuid(),
+});
+export const modelPricingBody = configurationOperationSchema.extend({
+  context_window: tokenCountSchema.positive().nullable(),
+  pricing: modelPricingSchema.nullable(),
 });
 export const rollbackSchema = configurationOperationSchema.extend({
   revision: tokenCountSchema.positive(),

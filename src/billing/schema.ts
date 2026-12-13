@@ -52,7 +52,7 @@ export const priceTierSchema = tokenRatesSchema.extend({
   up_to_input_tokens: tokenCountSchema.positive().nullable(),
 });
 
-const pricingSchema = z.strictObject({
+export const modelPricingSchema = z.strictObject({
   currency: z
     .string()
     .regex(/^[A-Z]{3}$/, "Use a three-letter uppercase currency code"),
@@ -93,7 +93,7 @@ export const modelPriceSchema = z.strictObject({
   version_id: z.uuid().optional(),
   provider_id: z.string().trim().min(1),
   model: z.string().trim().min(1),
-  pricing: pricingSchema.optional(),
+  pricing: modelPricingSchema.optional(),
 });
 
 export const modelPricesSchema = z

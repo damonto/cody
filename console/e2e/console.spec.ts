@@ -225,7 +225,7 @@ test("context tier pricing and the calculator use the edited policy", async ({
   ).toBe("8");
   await expect(dialog.getByText("$0.714", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Save model price" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
   await expect
     .poll(() => mock.current().config.model_prices?.[0].pricing?.tiers[1].input)
     .toBe("8");
@@ -668,7 +668,7 @@ test("image prices save, clear and drive separate calculator charges", async ({
   ]) {
     await page.getByLabel(label, { exact: true }).first().fill(value);
   }
-  await page.getByRole("button", { name: "Save model price" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
   await expect
     .poll(
       () =>
@@ -702,7 +702,7 @@ test("image prices save, clear and drive separate calculator charges", async ({
   await page.getByLabel("Image cache write", { exact: true }).first().fill("");
   await page.getByLabel("Image input", { exact: true }).first().fill("");
   await page.getByLabel("Image output", { exact: true }).first().fill("0");
-  await page.getByRole("button", { name: "Save model price" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
   await expect
     .poll(
       () =>

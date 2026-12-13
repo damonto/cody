@@ -426,13 +426,28 @@ test("a revoked or unavailable SQL configuration fails closed despite a cached s
   await expect(loadConfig(env)).rejects.toThrow("maintenance");
 });
 
-test("price and model settings resources update independently and address models by UUID", async () => {
+async function pricingFixture() {
   const view = await save();
   const provider = view.config.providers[0];
   const modelId = provider.model_settings!["real-model"].id!;
   const pricing = view.config.model_prices![0].pricing!;
-  const removedRates = await call(`/model-prices/${modelId}`, "PUT", {
+  const path = `/providers/${provider.id}/models/${modelId}/pricing`;
+  return { view, modelId, pricing, path };
+}
+
+test("model pricing requires both fields and the owning provider and replaces all separate writes", async () => {
+  const { view, modelId, pricing, path } = await pricingFixture();
+  const input = { version: view.version, context_window: 200_000, pricing };
+  for (const invalid of [
+    { version: 1, pricing },
+    { version: 1, context_window: null },
+    { ...input, context_window: 0 },
+    { ...input, pricing: { ...pricing, currency: "invalid" } },
+  ])
+    expect((await call(path, "PUT", invalid)).status).toBe(400);
+  const removedRates = await call(path, "PUT", {
     version: view.version,
+    context_window: null,
     pricing: {
       ...pricing,
       tiers: pricing.tiers.map((tier) => ({
@@ -448,19 +463,48 @@ test("price and model settings resources update independently and address models
   });
   expect(removedRates.status).toBe(400);
   expect(await removedRates.text()).toContain("fast");
+  const wrongOwner = `/providers/${crypto.randomUUID()}/models/${modelId}/pricing`;
+  expect((await call(wrongOwner, "PUT", input)).status).toBe(404);
+  expect((await call(path, "PUT", { ...input, version: 0 })).status).toBe(409);
+  const oldModel = `/providers/${view.config.providers[0].id}/models/${modelId}`;
+  expect(
+    (
+      await call(oldModel, "PUT", {
+        version: 1,
+        settings: { context_window: null },
+      })
+    ).status,
+  ).toBe(404);
+  for (const method of ["PUT", "DELETE"])
+    expect(
+      (await call(`/model-prices/${modelId}`, method, { version: 1 })).status,
+    ).toBe(404);
+  expect(await store().view()).toEqual(view);
+});
+
+test("model pricing commits context and rates once and returns the editable price", async () => {
+  const { path, modelId, pricing } = await pricingFixture();
   const changed = { ...pricing, currency: "EUR", fast_multiplier: "2" };
-  const savedPrice = await call(`/model-prices/${modelId}`, "PUT", {
+  const input = {
     version: 1,
+    operation_id: crypto.randomUUID(),
+    context_window: 200_000,
     pricing: changed,
-  });
+  };
+  const savedPrice = await call(path, "PUT", input);
   expect(savedPrice.status).toBe(200);
-  const itemReply = z.object({ item: z.unknown() });
-  const savedItem = itemReply.parse(await savedPrice.json()).item;
-  const readItem = itemReply.parse(
-    await (await call(`/model-prices/${modelId}`)).json(),
-  ).item;
-  expect(savedItem).toEqual(readItem);
-  expect(savedItem).not.toHaveProperty("version_id");
+  const readItem = z
+    .object({ item: z.unknown() })
+    .parse(await (await call(`/model-prices/${modelId}`)).json()).item;
+  expect(readItem).toMatchObject({ pricing: changed });
+  expect(readItem).not.toHaveProperty("version_id");
+  const result = {
+    version: 2,
+    item: { context_window: 200_000, price: readItem },
+  };
+  expect(await savedPrice.json()).toEqual(result);
+  expect(await (await call(path, "PUT", input)).json()).toEqual(result);
+  expect((await store().view()).version).toBe(2);
   const compiledPrice = (await store().current()).model_prices![0];
   expect(z.uuid().safeParse(compiledPrice.version_id).success).toBe(true);
   expect(compiledPrice.pricing).toEqual(changed);
@@ -485,34 +529,73 @@ test("price and model settings resources update independently and address models
   expect(
     (await store().current()).providers[0].model_settings!["real-model"]
       .context_window,
-  ).toBe(1_000_000);
-  expect(
-    (
-      await call(`/providers/${provider.id}/models/${modelId}`, "PUT", {
-        version: 2,
-        settings: { context_window: 200_000 },
-      })
-    ).status,
-  ).toBe(200);
-  expect((await store().current()).model_prices![0].pricing!.currency).toBe(
-    "EUR",
-  );
-  expect(
-    (
-      await call(`/providers/${crypto.randomUUID()}/models/${modelId}`, "PUT", {
-        version: 3,
-        settings: { context_window: null },
-      })
-    ).status,
-  ).toBe(404);
-  expect(
-    (await call(`/model-prices/${modelId}`, "DELETE", { version: 3 })).status,
-  ).toBe(200);
-  expect((await store().current()).model_prices).toEqual([]);
+  ).toBe(200_000);
+});
+
+test("clearing context preserves rates and removed rates can be configured again", async () => {
+  const { path, pricing } = await pricingFixture();
+  const cleared = await call(path, "PUT", {
+    version: 1,
+    context_window: null,
+    pricing,
+  });
+  expect(await cleared.json()).toMatchObject({
+    version: 2,
+    item: { context_window: null, price: { pricing } },
+  });
   expect(
     (await store().current()).providers[0].model_settings!["real-model"]
       .context_window,
-  ).toBe(200_000);
+  ).toBeUndefined();
+  const removed = await call(path, "PUT", {
+    version: 2,
+    context_window: null,
+    pricing: null,
+  });
+  expect(await removed.json()).toEqual({
+    version: 3,
+    item: { context_window: null, price: null },
+  });
+  expect((await store().current()).model_prices).toEqual([]);
+  const restored = await call(path, "PUT", {
+    version: 3,
+    context_window: null,
+    pricing,
+  });
+  expect(await restored.json()).toMatchObject({
+    version: 4,
+    item: { context_window: null, price: { pricing } },
+  });
+  expect((await store().current()).model_prices![0].pricing).toEqual(pricing);
+});
+
+test("a failed pricing commit rolls back both entities and price history", async () => {
+  const { view, path, pricing } = await pricingFixture();
+  await env.CODY_DB.exec(
+    "CREATE TRIGGER reject_pricing_save BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END",
+  );
+  try {
+    const failed = await call(path, "PUT", {
+      version: 1,
+      context_window: 4096,
+      pricing: { ...pricing, currency: "EUR" },
+    });
+    expect(failed.status).toBe(503);
+    expect(await store().view()).toEqual(view);
+    const rows = await readEntities(env.CODY_DB, [
+      "provider_models",
+      "model_prices",
+    ]);
+    expect(rows.provider_models[0].context_window).toBe(1_000_000);
+    expect(JSON.parse(rows.model_prices[0].pricing_json)).toEqual(pricing);
+    expect(
+      await env.CODY_DB.prepare(
+        "SELECT revision FROM model_price_versions WHERE revision > 1",
+      ).first(),
+    ).toBeNull();
+  } finally {
+    await env.CODY_DB.exec("DROP TRIGGER reject_pricing_save");
+  }
 });
 test("reporting and search resources reject fields from other responsibilities", async () => {
   const view = await save();
