@@ -7,6 +7,7 @@ import {
   versionSchema,
 } from "../schema.ts";
 import { validate } from "../validation.ts";
+import { discoverModels, discoveryBody } from "../model-discovery.ts";
 import { ProviderService } from "../../control/services/providers.ts";
 import { z } from "zod";
 import { aiGatewayProviderSchema } from "../../config/schema.ts";
@@ -41,6 +42,16 @@ export const providerRoutes = new Hono<AdminContext>()
     );
     c.header("Location", `/console/api/providers/${result.item.id}`);
     return c.json(result, 201);
+  })
+  .post("/discover-models", validate("json", discoveryBody), async (c) => {
+    return c.json(
+      await discoverModels(
+        c.req.valid("json"),
+        c.env,
+        c.executionCtx,
+        c.req.raw.signal,
+      ),
+    );
   })
   .put("/order", validate("json", orderSchema), async (c) => {
     return c.json(

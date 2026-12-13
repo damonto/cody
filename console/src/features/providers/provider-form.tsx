@@ -15,6 +15,7 @@ import {
 import { useSaveProvider } from "./api";
 import { ConnectionFields } from "./connection-fields";
 import { CredentialFields } from "./credential-fields";
+import { ModelFields } from "./model-fields";
 import { CapabilityFields } from "./capability-fields";
 
 export function ProviderForm({
@@ -61,9 +62,10 @@ export function ProviderForm({
       className="space-y-6"
     >
       <Tabs defaultValue="connection">
-        <TabsList className="w-full">
+        <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-4">
           <TabsTrigger value="connection">Connection</TabsTrigger>
           <TabsTrigger value="credentials">Credentials</TabsTrigger>
+          <TabsTrigger value="models">Models</TabsTrigger>
           <TabsTrigger value="routing">Capabilities & retry</TabsTrigger>
         </TabsList>
         <ConnectionFields
@@ -78,6 +80,11 @@ export function ProviderForm({
           version={snapshot.version}
           configurationVersion={configurationVersion}
           groups={snapshot.groups}
+        />
+        <ModelFields
+          form={form}
+          saved={current.models}
+          version={snapshot.version}
         />
         <CapabilityFields form={form} />
       </Tabs>

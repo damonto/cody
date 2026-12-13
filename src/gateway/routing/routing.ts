@@ -1,3 +1,4 @@
+import { selectProviderCredential } from "../../shared/credential-selection.ts";
 import { codexHealthProviderId } from "../../providers/codex/health-scope.ts";
 import { codexModeForClient } from "../../shared/codex-client.ts";
 import type { CodexRequestPolicy } from "../../providers/codex/siwc-policy.ts";
@@ -37,6 +38,8 @@ import type {
   ProviderConfig,
 } from "../../config/types.ts";
 import type { Bindings } from "../../platform/bindings.ts";
+
+export { selectProviderCredential };
 
 export interface ModelRoute {
   requestedModel: string;
@@ -150,21 +153,6 @@ export function modelRoutesByProvider(
         modelRoutesForProvider(config, client, provider),
       ]),
   );
-}
-
-export function selectProviderCredential(provider: {
-  credentials: readonly ProviderCredentialConfig[];
-}): ProviderCredentialConfig | undefined {
-  const enabled = provider.credentials.filter(
-    (credential) => !credential.disabled,
-  );
-  if (enabled.length === 0) {
-    return undefined;
-  }
-  const priority = Math.max(
-    ...enabled.map((credential) => credential.priority),
-  );
-  return enabled.find((credential) => credential.priority === priority);
 }
 
 function routeAllowsProvider(

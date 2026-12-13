@@ -7,11 +7,7 @@ import {
   isCodexClientRequest,
 } from "../../shared/codex-client.ts";
 import { codexHealthProviderId } from "../../providers/codex/health-scope.ts";
-import { MAX_MODEL_CATALOG_BODY_BYTES } from "../../shared/payload-limits.ts";
-import {
-  fetchWithConfiguredRetries,
-  type UpstreamRetryOptions,
-} from "../http/upstream-retry.ts";
+import { fetchCatalogResponse, prepareCatalogRequest } from "./request.ts";
 import {
   ProviderAvailabilityReason,
   HealthFailureScope,
@@ -28,10 +24,7 @@ import type {
   ModelRouteConfig,
   ProviderConfig,
 } from "../../config/types.ts";
-import {
-  prepareProviderRequest,
-  providerSupportsEndpoint,
-} from "../../providers/index.ts";
+import { providerSupportsEndpoint } from "../../providers/index.ts";
 import { OAuthError } from "../../providers/oauth/schema.ts";
 import type { PreparedProviderRequest } from "../../providers/types.ts";
 import {
@@ -52,7 +45,7 @@ import {
   scheduleHealthUpdate,
   type HealthExecutionContext,
 } from "../health/health.ts";
-import { discardBody, readBodyWithinLimit } from "../http/body.ts";
+import { discardBody } from "../http/body.ts";
 import {
   apiError,
   jsonResponse,
@@ -73,7 +66,6 @@ import {
   type ProviderTarget,
   type RoutedProvider,
 } from "../routing/routing.ts";
-import type { UpstreamFetch } from "../transport/index.ts";
 import type { Bindings } from "../../platform/bindings.ts";
 import { modelMetadata, MODEL_TEMPLATES_CACHE_IDENTITY } from "./metadata.ts";
 import {
@@ -88,7 +80,6 @@ import {
   type UpstreamModel,
 } from "./upstream.ts";
 
-const MODEL_CATALOG_TIMEOUT_MS = 10_000;
 export const MODEL_CATALOG_CONCURRENCY = PROVIDER_FAN_OUT_CONCURRENCY;
 const DEFAULT_MODELS_CACHE_TTL_SECONDS = 30;
 const MAX_MODELS_CACHE_TTL_SECONDS = 300;
@@ -179,92 +170,6 @@ class ModelsRequestError extends Error {
 
 const modelsCache = new ModelsCache();
 
-function timeoutError(): Error {
-  return new Error(
-    `model catalog request timed out after ${MODEL_CATALOG_TIMEOUT_MS}ms`,
-  );
-}
-
-async function fetchCatalogResponse(
-  url: string,
-  init: RequestInit,
-  send: UpstreamFetch,
-  timeoutMs = MODEL_CATALOG_TIMEOUT_MS,
-  hooks: Pick<
-    UpstreamRetryOptions,
-    "recoverUnauthorized" | "observeResponse"
-  > = {},
-): Promise<{ response: Response; body?: unknown }> {
-  const controller = new AbortController();
-  const signal = init.signal
-    ? AbortSignal.any([init.signal, controller.signal])
-    : controller.signal;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const operation = (async () => {
-    const result = await fetchWithConfiguredRetries(
-      () => new Request(url, { ...init, signal }),
-      undefined,
-      { send, ...hooks, deadline: Date.now() + timeoutMs },
-    );
-    if (!result.response) throw result.error;
-    const response = result.response;
-    if (!response.ok) {
-      return { response };
-    }
-    const rawBody = await readBodyWithinLimit(
-      response.body,
-      MAX_MODEL_CATALOG_BODY_BYTES,
-      response.headers.get("content-length"),
-      undefined,
-      signal,
-    );
-    let body: unknown;
-    try {
-      body = JSON.parse(new TextDecoder().decode(rawBody)) as unknown;
-    } catch {
-      throw new Error("model catalog response must be valid JSON");
-    }
-    return {
-      response,
-      body,
-    };
-  })();
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(timeoutError());
-    }, timeoutMs);
-  });
-  try {
-    return await Promise.race([operation, timeout]);
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
-  }
-}
-
-async function prepareCatalogWithinDeadline(
-  operation: Promise<PreparedProviderRequest>,
-  signal: AbortSignal,
-): Promise<PreparedProviderRequest> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let abort: (() => void) | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    abort = () =>
-      reject(signal.reason ?? new Error("Catalog request cancelled"));
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) abort();
-    timer = setTimeout(() => reject(timeoutError()), MODEL_CATALOG_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([operation, deadline]);
-  } finally {
-    clearTimeout(timer);
-    if (abort) signal.removeEventListener("abort", abort);
-  }
-}
-
 async function fetchProviderModels(
   request: Request,
   env: Bindings,
@@ -281,35 +186,17 @@ async function fetchProviderModels(
   const startedAt = performance.now();
   let prepared: PreparedProviderRequest | undefined;
   try {
-    prepared = await prepareCatalogWithinDeadline(
-      prepareProviderRequest(
-        provider,
-        key,
-        {
-          request,
-          endpoint: "models",
-          transport: ProviderTransport.Http,
-          protocol,
-        },
-        { config, env, context, requestLog, requestId },
-      ),
-      request.signal,
-    );
+    prepared = await prepareCatalogRequest(request, provider, key, protocol, {
+      config,
+      env,
+      context,
+      requestLog,
+      requestId,
+    });
     const result = await fetchCatalogResponse(
-      prepared.url,
-      {
-        method: prepared.method ?? "GET",
-        ...(prepared.body === undefined ? {} : { body: prepared.body }),
-        headers: prepared.headers,
-        redirect: "manual",
-        signal: request.signal,
-      },
-      prepared.send,
-      Math.max(1, MODEL_CATALOG_TIMEOUT_MS - (performance.now() - startedAt)),
-      {
-        recoverUnauthorized: prepared.recoverUnauthorized,
-        observeResponse: prepared.observeResponse,
-      },
+      prepared,
+      request.signal,
+      startedAt,
     );
     const durationMs = elapsedMs(startedAt);
     if (!result.response.ok) {

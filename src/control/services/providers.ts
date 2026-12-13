@@ -1,6 +1,10 @@
+import type { AiGatewayProviderConfig } from "../../config/types.ts";
 import type { ConfigurationOperation } from "../unit-of-work.ts";
 import { z } from "zod";
-import { providerSchema } from "../../config/schema.ts";
+import {
+  aiGatewayProviderSchema,
+  providerSchema,
+} from "../../config/schema.ts";
 import type { ControlStore } from "../store.ts";
 import type { EntityRows } from "../entities.ts";
 import type { ConfigurationUnitOfWork } from "../unit-of-work.ts";
@@ -26,16 +30,31 @@ const providerEntity = (work: ConfigurationUnitOfWork, id: string) =>
     "Provider",
   );
 const credentialEntity = (
-  work: ConfigurationUnitOfWork,
+  rows: Pick<EntityRows, "provider_credentials">,
   id: string,
   credentialId: string,
 ) =>
   required(
-    live(work.rows.provider_credentials).find(
+    live(rows.provider_credentials).find(
       (row) => row.provider_id === id && row.id === credentialId,
     ),
     "Credential",
   );
+function apiKeySecretId(
+  rows: Pick<EntityRows, "provider_credentials">,
+  providerId: string,
+  credentialId: string,
+) {
+  const row = credentialEntity(rows, providerId, credentialId);
+  if (row.auth_type !== "api_key" || !row.secret_id)
+    throw new ControlInputError("OAuth tokens cannot be revealed");
+  return row.secret_id;
+}
+
+const savedConnectionSchema = z.object({
+  base_url: aiGatewayProviderSchema.shape.base_url,
+});
+
 const credentialFor = (
   config: Parameters<typeof providerFor>[0],
   id: string,
@@ -134,7 +153,7 @@ async function writeCredential(
 ) {
   providerEntity(work, providerId);
   const old = credentialId
-    ? credentialEntity(work, providerId, credentialId)
+    ? credentialEntity(work.rows, providerId, credentialId)
     : undefined;
   const metadata = work.metadata(old);
   let proxyMode: "inherit" | "direct" | "group" = "group";
@@ -429,7 +448,7 @@ export class ProviderService {
     return this.store.mutate(
       operation,
       async (work) => {
-        const current = credentialEntity(work, id, credentialId);
+        const current = credentialEntity(work.rows, id, credentialId);
         await writeCredential(work, id, input, current.position, credentialId);
       },
       (config) => credentialFor(config, id, credentialId),
@@ -443,7 +462,7 @@ export class ProviderService {
     return this.store.mutate(
       operation,
       (work) => {
-        credentialEntity(work, id, credentialId);
+        credentialEntity(work.rows, id, credentialId);
         work.rows.provider_credentials = work.rows.provider_credentials.filter(
           (row) => row.id !== credentialId,
         );
@@ -483,21 +502,40 @@ export class ProviderService {
       (config) => providerFor(config, id).credentials,
     );
   }
+  discoveryKey(
+    provider: Pick<AiGatewayProviderConfig, "id" | "base_url">,
+    credentialId: string,
+    version: number,
+  ) {
+    return this.store.reveal(
+      ["providers", "provider_credentials"],
+      version,
+      async (rows, secrets) => {
+        const saved = required(
+          rows.providers.find(
+            (row) => row.id === provider.id && row.type === "ai_gateway",
+          ),
+          "AI Gateway provider",
+        );
+        const settings = savedConnectionSchema.parse(
+          JSON.parse(saved.settings_json),
+        );
+        if (settings.base_url !== provider.base_url)
+          throw new ControlInputError(
+            "Enter the API key again to discover models at a different upstream URL.",
+          );
+        return secrets.read(apiKeySecretId(rows, saved.id, credentialId));
+      },
+    );
+  }
+
   revealCredential(id: string, credentialId: string, version: number) {
     return this.store.reveal(
       ["provider_credentials"],
       version,
-      async (rows, secrets) => {
-        const row = required(
-          live(rows.provider_credentials).find(
-            (row) => row.id === credentialId && row.provider_id === id,
-          ),
-          "Credential",
-        );
-        if (row.auth_type !== "api_key" || !row.secret_id)
-          throw new ControlInputError("OAuth tokens cannot be revealed");
-        return { api_key: await secrets.read(row.secret_id) };
-      },
+      async (rows, secrets) => ({
+        api_key: await secrets.read(apiKeySecretId(rows, id, credentialId)),
+      }),
     );
   }
   async routes(id: string) {

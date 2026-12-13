@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { SqlDatabase } from "../platform/bindings.ts";
 import { decryptConfig, encryptConfig } from "./crypto.ts";
+import { resolveSecrets } from "./secrets.ts";
 import { ControlInputError } from "./errors.ts";
 import { SECRET_PLACEHOLDER } from "../shared/secrets.ts";
 import type { SecretVersion } from "./entities.ts";
@@ -14,6 +15,13 @@ export class SecretRepository {
     private readonly key: string,
     private readonly now: number,
   ) {}
+  /** Batch-resolve references from a committed entity projection, never client input. */
+  resolveCommitted(projection: unknown): Promise<unknown> {
+    return resolveSecrets(projection, this.db, (text) =>
+      decryptConfig(text, this.key),
+    );
+  }
+
   async read(id: string): Promise<string> {
     const cached = this.values.get(id);
     if (cached !== undefined) return cached;

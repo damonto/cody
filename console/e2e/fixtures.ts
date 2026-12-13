@@ -225,14 +225,7 @@ export async function mockApi(
     );
     const searchReveal =
       url.pathname === "/console/api/settings/web-search/reveal";
-    if (
-      ["POST", "PUT", "DELETE"].includes(request.method()) &&
-      /^\/console\/api\/(providers|native-providers|clients|proxy-groups|settings|model-routes)(?:\/|$)/.test(
-        url.pathname,
-      ) &&
-      !url.pathname.endsWith("/reveal") &&
-      !url.pathname.endsWith("/test")
-    ) {
+    if (isConfigurationMutation(request)) {
       const body = request.postDataJSON();
       const prior = operations.get(body.operation_id);
       if (prior) {
@@ -531,6 +524,7 @@ export function isConfigurationMutation(request: {
       path,
     ) &&
     !path.endsWith("/reveal") &&
+    path !== "/console/api/providers/discover-models" &&
     !path.endsWith("/test")
   );
 }

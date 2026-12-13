@@ -30,7 +30,7 @@ export const providerEditorSchema = aiGatewayProviderSchema
   )
   .pipe(aiGatewayProviderSchema);
 
-type ProviderFormValues = z.input<typeof providerEditorSchema>;
+export type ProviderFormValues = z.input<typeof providerEditorSchema>;
 
 export function providerFormValues(
   provider: AiGatewayProviderConfig,
@@ -83,5 +83,5 @@ export function newProvider(): ProviderFormValues {
 }
 export const providerFormOptions = formOptions({
   defaultValues: newProvider(),
-  validators: { onSubmit: providerEditorSchema, onBlur: providerEditorSchema },
+  validators: { onSubmit: providerEditorSchema },
 });

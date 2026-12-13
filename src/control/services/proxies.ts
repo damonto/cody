@@ -191,6 +191,20 @@ export class ProxyService {
       () => null,
     );
   }
+  groupConnection(id: string, version: number) {
+    return this.store.reveal(proxyTables, version, async (rows, secrets) => {
+      const group = required(
+        rows.proxy_groups.find((row) => row.id === id),
+        "Proxy group",
+      );
+      const [connection] = groupsFromEntities({
+        proxy_groups: [group],
+        proxy_nodes: rows.proxy_nodes.filter((node) => node.group_id === id),
+      });
+      return proxyGroupSchema.parse(await secrets.resolveCommitted(connection));
+    });
+  }
+
   connection(id: string, nodeId: string, version: number) {
     return this.store.reveal(
       ["proxy_nodes"],

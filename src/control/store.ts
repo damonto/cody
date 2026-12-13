@@ -36,6 +36,16 @@ export interface ControlState {
   updated_at: number;
 }
 
+export function assertReadableVersion(
+  state: ControlState,
+  expectedVersion: number,
+): void {
+  if (state.maintenance || state.version !== expectedVersion)
+    throw new ControlConflict(
+      "Configuration changed; reload before trying again",
+    );
+}
+
 const stateSchema = z.object({
   version: z.number().int().nonnegative(),
   maintenance: z.number(),
@@ -150,10 +160,7 @@ export class ControlStore {
     ) => Promise<T>,
   ): Promise<T> {
     const { state, rows } = await this.entities(tables, false);
-    if (state.maintenance || state.version !== expectedVersion)
-      throw new ControlConflict(
-        "Configuration changed; reload before trying again",
-      );
+    assertReadableVersion(state, expectedVersion);
     return select(
       rows,
       new SecretRepository(this.db, this.encryptionKey, state.updated_at),

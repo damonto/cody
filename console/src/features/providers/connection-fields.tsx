@@ -40,14 +40,6 @@ export const ConnectionFields = withForm({
         <form.AppField name="proxy_group">
           {(field) => <field.ProxyGroupField groups={groups} />}
         </form.AppField>
-        <form.AppField name="models">
-          {(field) => (
-            <field.StringListField
-              label="Models"
-              hint="One model name per line. Configure client aliases under Model routes."
-            />
-          )}
-        </form.AppField>
         <form.AppField name="disabled">
           {(field) => <field.ToggleField inverse label="Provider enabled" />}
         </form.AppField>
