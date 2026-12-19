@@ -31,12 +31,17 @@ jobs:
 
       - run: npm run typecheck
 
+      - name: Verify generated Worker types
+        run: |
+          npm run types:cloudflare
+          git diff --exit-code -- .cloudflare/types/index.d.ts
+
       - run: npm test
 
       - run: node scripts/build-standard.mjs node
 
       - run: node scripts/build-standard.mjs vercel
 
-      - run: npx wrangler deploy --dry-run
+      - run: npx cf build
         env:
           WRANGLER_SEND_METRICS: "false"

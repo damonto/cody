@@ -34,11 +34,11 @@ Connection secrets come from environment variables. The npm command loads `.env`
 | `SOURCE_CONFIG_ENCRYPTION_KEY` | Deployment's base64 32-byte key; defaults to shared `CONFIG_ENCRYPTION_KEY` |
 | `SOURCE_CLOUDFLARE_API_TOKEN`  | Optional override; otherwise use Wrangler authentication                    |
 | `SOURCE_CLOUDFLARE_ACCOUNT_ID` | Optional override; otherwise use Wrangler account/config discovery          |
-| `SOURCE_CLOUDFLARE_WORKER`     | Optional override; otherwise use the selected Wrangler Worker name          |
+| `SOURCE_CLOUDFLARE_WORKER`     | Optional override; otherwise use the selected Cloudflare Worker name        |
 
 SQLite files must exist and be migrated. PostgreSQL URLs must explicitly name the database. Use your deployment's TLS settings for remote SQL connections. Vercel supports PostgreSQL and libSQL, not SQLite. No Redis connection is needed for transfer.
 
-Cloudflare defaults to Wrangler login and project configuration. Run `npx wrangler login` if needed. The CLI captures `wrangler auth token --json` in memory without printing credentials or reading private auth files. Standard Wrangler environment credentials work too. For multiple accounts, set `account_id` or an explicit account override. Select projects/environments with `--from-config`, `--to-config`, `--from-env` and `--to-env`.
+Transfers resolve the Worker from `cloudflare.config.ts` and use Wrangler authentication for the temporary preview and D1 file operations. Wrangler and cf have separate login sessions. Run `npx wrangler login` if needed. The CLI captures `wrangler auth token --json` in memory without printing credentials or reading private auth files. Standard Wrangler environment credentials work too. For multiple accounts, set `accountId` or an explicit account override. Select projects/modes (or explicit legacy Wrangler configs and environments) with `--from-config`, `--to-config`, `--from-env` and `--to-env`.
 
 Cloudflare credentials need Worker settings, D1 export/import, OAuth Durable Object enumeration and remote preview access. No Queues permissions or HTTP pull consumers are needed. A temporary authenticated preview performs preflight and typed OAuth RPC; it rejects SQL table paging and arbitrary SQL. It adds no permanent route. Cloudflare connections use HTTPS; Wrangler's local listener binds to loopback.
 

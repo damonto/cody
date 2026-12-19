@@ -1,19 +1,17 @@
 import { randomBytes } from "node:crypto";
 import { appendFile, readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { cf, projectDatabase } from "./cf-project.mjs";
 import { parseEnv } from "node:util";
 import { z } from "zod";
 
-const wrangler = fileURLToPath(
-  new URL("bin/wrangler.js", import.meta.resolve("wrangler/package.json")),
-);
 const localDataSchema = z.tuple([
   z.object({
     success: z.literal(true),
-    results: z.tuple([
-      z.object({ has_encrypted_data: z.union([z.literal(0), z.literal(1)]) }),
-    ]),
+    results: z.object({
+      columns: z.tuple([z.literal("has_encrypted_data")]),
+      rows: z.tuple([z.tuple([z.union([z.literal(0), z.literal(1)])])]),
+    }),
   }),
 ]);
 const localDataQuery = `SELECT (
@@ -31,11 +29,12 @@ async function readSettings() {
   }
 }
 
-function runWrangler(args, capture = false) {
-  const result = spawnSync(process.execPath, [wrangler, ...args], {
+function runCf(args, capture = false) {
+  const result = spawnSync(process.execPath, [cf, ...args], {
     encoding: "utf8",
-    stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
-    // Declining Wrangler's migration prompt can otherwise exit successfully.
+    stdio: capture
+      ? ["ignore", "pipe", "pipe"]
+      : ["ignore", "inherit", "inherit"],
     env: { ...process.env, CI: "true" },
   });
   if (result.error) throw result.error;
@@ -46,22 +45,23 @@ function runWrangler(args, capture = false) {
   return result.stdout;
 }
 
-function hasEncryptedData() {
-  const output = runWrangler(
+const local = ["--local", "--persist-to", ".wrangler/state"];
+
+function hasEncryptedData(database) {
+  const output = runCf(
     [
       "d1",
-      "execute",
-      "CODY_DB",
-      "--local",
-      "--json",
-      "--command",
-      localDataQuery,
+      "raw",
+      database,
+      ...local,
+      "--batch",
+      JSON.stringify([{ sql: localDataQuery }]),
     ],
     true,
   );
   try {
     const [result] = localDataSchema.parse(JSON.parse(output));
-    return result.results[0].has_encrypted_data === 1;
+    return result.results.rows[0][0] === 1;
   } catch {
     throw new Error(
       "Could not check local encrypted data; no key was generated.",
@@ -85,12 +85,21 @@ try {
       );
   }
 
-  runWrangler(["d1", "migrations", "apply", "CODY_DB", "--local"]);
+  const database = await projectDatabase();
+  runCf([
+    "d1",
+    "migrations",
+    "apply",
+    database,
+    "--dir",
+    "migrations/d1",
+    ...local,
+  ]);
 
   const additions = [];
   if (settings.CONFIG_ENCRYPTION_KEY === undefined) {
     // A replacement key cannot decrypt existing secret versions or OAuth tokens.
-    if (hasEncryptedData())
+    if (hasEncryptedData(database))
       throw new Error(
         "Local configuration or OAuth data already exists, but CONFIG_ENCRYPTION_KEY is missing from .dev.vars. Restore the original key; no replacement was generated.",
       );

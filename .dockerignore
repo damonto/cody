@@ -4,6 +4,8 @@ node_modules
 .codex
 .vercel
 .wrangler
+.cloudflare/*
+!.cloudflare/types
 dist
 .generated
 console/dist

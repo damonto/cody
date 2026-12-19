@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   resolveCloudflareConnection,
-  readWranglerConfig,
+  readTransferConfig,
   wranglerJson,
 } from "../scripts/transfer-wrangler.mjs";
 import { CloudflareTransfer } from "../scripts/transfer-cloudflare.mjs";
@@ -45,6 +45,32 @@ test("Cloudflare reuses Wrangler OAuth login and discovers a single account", as
   assert.deepEqual(source, { HOME: "/mock-home" });
 });
 
+test("transfer resolves the Worker and account from the selected cf mode", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "cody-cf-config-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const config = join(directory, "cloudflare.config.ts");
+  await writeFile(
+    config,
+    `export default ({mode}) => ({
+    accountId: "${account}",
+    worker: {name: mode === "staging" ? "staging-worker" : "worker", compatibilityDate: "2026-08-04"},
+  });`,
+  );
+  const connection = await resolveCloudflareConnection(
+    "SOURCE",
+    {},
+    { config, env: "staging" },
+    {
+      run: async (args) => {
+        assert.deepEqual(args, ["auth", "token"]);
+        return { type: "api_token", token: "fixture" };
+      },
+    },
+  );
+  assert.equal(connection.worker, "staging-worker");
+  assert.equal(connection.account, account);
+});
+
 test("Wrangler resolves named environments from JSONC and TOML without manual suffixes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cody-wrangler-config-"));
   try {
@@ -63,15 +89,15 @@ test("Wrangler resolves named environments from JSONC and TOML without manual su
       `name = "cody-toml"\naccount_id = "${account}"\n[env.staging]\n`,
     );
     assert.equal(
-      (await readWranglerConfig({ config: json, env: "production" })).name,
+      (await readTransferConfig({ config: json, env: "production" })).name,
       "cody-live",
     );
     assert.equal(
-      (await readWranglerConfig({ config: json, env: "staging" })).name,
+      (await readTransferConfig({ config: json, env: "staging" })).name,
       "cody-staging",
     );
     assert.equal(
-      (await readWranglerConfig({ config: toml, env: "staging" })).name,
+      (await readTransferConfig({ config: toml, env: "staging" })).name,
       "cody-toml-staging",
     );
     const auth = await wranglerJson(["auth", "token", "--config", json], {

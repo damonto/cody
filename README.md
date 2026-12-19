@@ -75,22 +75,20 @@ The first run creates a local database and `.dev.vars` with an encryption key. K
 1. Create the Cloudflare resources:
 
    ```bash
-   npx wrangler login
-   npx wrangler d1 create cody
-   npx wrangler queues create cody-usage
-   npx wrangler queues create cody-usage-dlq
+   npx cf auth login
+   npx cf d1 create --name cody
+   npx cf queues create --queue-name cody-usage
+   npx cf queues create --queue-name cody-usage-dlq
    ```
 
-2. Put the returned D1 database ID in [wrangler.jsonc](wrangler.jsonc).
+2. Put the returned D1 database ID in [cloudflare.config.ts](cloudflare.config.ts).
 
-3. Bind your domain to the Worker and protect the console with [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/): create a self-hosted application for the path `console/*` and allow your administrator emails. In `wrangler.jsonc`, set `ACCESS_TEAM_DOMAIN` to `https://your-team.cloudflareaccess.com`, `ACCESS_AUD` to the application's AUD tag, and keep `ADMIN_LOCAL_DEV=false`.
+3. Bind your domain to the Worker and protect the console with [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/): create a self-hosted application for the path `console/*` and allow your administrator emails. In `cloudflare.config.ts`, set `ACCESS_TEAM_DOMAIN` to `https://your-team.cloudflareaccess.com`, `ACCESS_AUD` to the application's AUD tag, and keep `ADMIN_LOCAL_DEV=false`.
 
-4. Store an encryption key and deploy:
+4. For a new deployment, save a base64-encoded 32-byte `CONFIG_ENCRYPTION_KEY` in a private dotenv file outside the checkout. Use the existing key when migrating a deployment. Pass the file on the first deploy:
 
    ```bash
-   openssl rand -base64 32
-   npx wrangler secret put CONFIG_ENCRYPTION_KEY
-   npm run deploy:cloudflare
+   npm run deploy:cloudflare -- --secrets-file /path/to/worker-secrets.env
    ```
 
 `npm run deploy:cloudflare` builds the console, applies database migrations and deploys the Worker.

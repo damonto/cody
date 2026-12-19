@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { loadAndParseConfig } from "@cloudflare/config";
+import { defaultConfig } from "./cf-project.mjs";
 import { z } from "zod";
 import { TransferError } from "../src/transfer/protocol.ts";
 
@@ -64,23 +66,30 @@ export async function wranglerJson(args, env) {
   }
 }
 
-export async function readWranglerConfig(args) {
+export async function readTransferConfig(args) {
   try {
+    if (!args.config || args.config.endsWith(".ts")) {
+      const { config } = await loadAndParseConfig(
+        args.config ?? defaultConfig,
+        { mode: args.env, isPreview: false },
+      );
+      return { name: config.worker?.name, account_id: config.accountId };
+    }
     const { unstable_readConfig } = await import("wrangler");
     return unstable_readConfig(args, { hideWarnings: true });
   } catch {
     throw new TransferError(
-      "Cannot read Wrangler configuration; check the selected config file and environment",
+      "Cannot read Cloudflare project configuration; check the selected config file and environment",
     );
   }
 }
 
-/** Resolve deployment metadata with Wrangler's own config and authentication rules. */
+/** Resolve the selected deployment and authenticate its Wrangler transfer session. */
 export async function resolveCloudflareConnection(
   prefix,
   source = process.env,
   options = {},
-  { readConfig = readWranglerConfig, run = wranglerJson } = {},
+  { readConfig = readTransferConfig, run = wranglerJson } = {},
 ) {
   const env = { ...source };
   if (source[`${prefix}_CLOUDFLARE_API_TOKEN`]) {
@@ -99,7 +108,9 @@ export async function resolveCloudflareConnection(
     ...(options.config ? { config: options.config } : {}),
     ...(options.env ? { env: options.env } : {}),
   };
-  const flags = Object.entries(args).flatMap(([name, value]) => [
+  // Wrangler accepts legacy config selectors only. cf modes select the Worker above.
+  const authSelectors = args.config && !args.config.endsWith(".ts") ? args : {};
+  const flags = Object.entries(authSelectors).flatMap(([name, value]) => [
     `--${name}`,
     value,
   ]);
@@ -107,7 +118,7 @@ export async function resolveCloudflareConnection(
   const worker = source[`${prefix}_CLOUDFLARE_WORKER`] ?? config.name;
   if (typeof worker !== "string" || !worker)
     throw new TransferError(
-      "Set the deployed Worker name in the selected Wrangler configuration",
+      "Set the deployed Worker name in the selected project configuration",
     );
 
   let cached;

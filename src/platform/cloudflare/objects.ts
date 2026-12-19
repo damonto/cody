@@ -13,7 +13,7 @@ import { type HealthCooldownReason } from "../../gateway/health/values.ts";
 import type { ResetOperation } from "../../gateway/health/provider-health.ts";
 /**
  * Cloudflare Durable Object shells. Each class keeps its stable `class_name`
- * from `wrangler.jsonc` and delegates to a runtime-neutral core so the same
+ * from `cloudflare.config.ts` and delegates to a runtime-neutral core so the same
  * logic also runs on the standard (Redis + SQL) backend.
  */
 import { DurableObject } from "cloudflare:workers";

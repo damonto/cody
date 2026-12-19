@@ -5,11 +5,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify, parseEnv } from "node:util";
+import { projectDatabase } from "../scripts/cf-project.mjs";
 
 const execute = promisify(execFile);
 const script = new URL("../scripts/setup-local.mjs", import.meta.url);
 const key = Buffer.alloc(32, 7).toString("base64");
-const migration = ["d1", "migrations", "apply", "CODY_DB", "--local"];
+const database = await projectDatabase();
+const local = ["--local", "--persist-to", ".wrangler/state"];
+const migration = [
+  "d1",
+  "migrations",
+  "apply",
+  database,
+  "--dir",
+  "migrations/d1",
+  ...local,
+];
 
 async function fixture(t, contents) {
   const directory = await mkdtemp(join(tmpdir(), "cody-local-setup-"));
@@ -50,7 +61,7 @@ async function setup(
       assert.deepEqual(options.stdio, ["ignore", "pipe", "pipe"]);
       return {
         status: ${JSON.stringify(queryStatus)},
-        stdout: ${JSON.stringify(output ?? JSON.stringify([{ success: true, results: [{ has_encrypted_data: stored }] }]))},
+        stdout: ${JSON.stringify(output ?? JSON.stringify([{ success: true, results: { columns: ["has_encrypted_data"], rows: [[stored]] } }]))},
         stderr: "",
       };
     };
@@ -83,7 +94,7 @@ test("dev:cloudflare prepares local storage before starting the Worker and Vite"
   );
   assert.equal(
     scripts["dev:cloudflare"],
-    'node scripts/setup-local.mjs && concurrently --kill-others --names gateway,console "wrangler dev --local --assets console/public" "npm run dev:console"',
+    'node scripts/setup-local.mjs && concurrently --kill-others --names gateway,console "cf dev -- --persist-to .wrangler/state --assets console/public" "npm run dev:console"',
   );
 });
 
@@ -92,16 +103,15 @@ test("fresh local setup creates a private key only after migrating and checking 
   const result = await setup(directory);
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(result.calls[0], migration);
-  assert.deepEqual(result.calls[1].slice(0, 6), [
+  assert.deepEqual(result.calls[1].slice(0, -1), [
     "d1",
-    "execute",
-    "CODY_DB",
-    "--local",
-    "--json",
-    "--command",
+    "raw",
+    database,
+    ...local,
+    "--batch",
   ]);
   for (const table of ["secret_versions", "config_snapshots", "oauth_accounts"])
-    assert.ok(result.calls[1][6].includes(table));
+    assert.ok(result.calls[1].at(-1).includes(table));
   const contents = await readFile(file, "utf8");
   const settings = parseEnv(contents);
   assert.equal(atob(settings.CONFIG_ENCRYPTION_KEY).length, 32);
@@ -172,7 +182,10 @@ for (const [name, options, expectedCode, callCount] of [
   ["unexpected storage replies", { output: "[]" }, 1, 2],
   [
     "unsuccessful storage replies",
-    { output: '[{"success":false,"results":[{"has_encrypted_data":0}]}]' },
+    {
+      output:
+        '[{"success":false,"results":{"columns":["has_encrypted_data"],"rows":[[0]]}}]',
+    },
     1,
     2,
   ],

@@ -1,0 +1,50 @@
+// Recorded Wrangler deployment history. New lifecycles live in cloudflare.config.ts.
+[
+  {
+    "tag": "v1",
+    "new_sqlite_classes": ["ServiceHealth"],
+  },
+  {
+    "tag": "v2",
+    "new_sqlite_classes": ["SessionAffinity"],
+  },
+  {
+    "tag": "v3",
+    "new_sqlite_classes": ["ResponsesWebSocketProxy"],
+  },
+  {
+    "tag": "v4",
+    "new_sqlite_classes": ["SessionAffinityIndex"],
+  },
+  {
+    "tag": "v5",
+    "new_sqlite_classes": ["UsageOutbox"],
+  },
+  {
+    "tag": "v6",
+    "new_sqlite_classes": ["ConfigPublisher"],
+  },
+  {
+    "tag": "v7",
+    "renamed_classes": [
+      {
+        "from": "ServiceHealth",
+        "to": "ProviderHealth",
+      },
+    ],
+  },
+  {
+    "tag": "v8",
+    "new_sqlite_classes": ["ProxyGroup"],
+  },
+  {
+    "tag": "v9",
+    "new_sqlite_classes": ["ProviderOAuthAccount"],
+  },
+  {
+    "tag": "v10",
+    "new_sqlite_classes": ["HttpExecution"],
+  },
+  { "tag": "v11", "deleted_classes": ["ConfigPublisher"] },
+  { "tag": "v12", "new_sqlite_classes": ["BackgroundResponse"] },
+]

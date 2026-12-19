@@ -17,7 +17,7 @@
     "skipLibCheck": true
   },
   "include": [
-    "worker-configuration.d.ts",
+    ".cloudflare/types/index.d.ts",
     "src/**/*.ts",
     "tests/**/*.ts",
     "scripts/transfer-bridge.ts"

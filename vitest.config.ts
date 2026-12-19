@@ -4,8 +4,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      config: true,
       miniflare: {
+        assets: { directory: "./console/dist", binding: "ASSETS" },
         queueProducers: { USAGE_QUEUE: "cody-test-usage" },
         bindings: {
           TEST_MIGRATIONS: await readD1Migrations("./migrations/d1"),

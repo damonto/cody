@@ -3,11 +3,26 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { projectDatabase } from "../scripts/cf-project.mjs";
+import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const execute = promisify(execFile);
 const script = new URL("../scripts/deploy.mjs", import.meta.url);
-const migration = ["d1", "migrations", "apply", "CODY_DB", "--remote"];
-const target = ["--env", "staging", "--config", "config folder/wrangler.jsonc"];
+const migrationsDir = fileURLToPath(
+  new URL("../migrations/d1", import.meta.url),
+);
+const migration = [
+  "d1",
+  "migrations",
+  "apply",
+  await projectDatabase(),
+  "--dir",
+  migrationsDir,
+];
+const stagingId = "00000000-0000-4000-8000-000000000002";
+const target = ["--mode", "staging"];
 
 for (const { name, args, statuses, expected, code = 0, errorPattern } of [
   {
@@ -41,14 +56,22 @@ for (const { name, args, statuses, expected, code = 0, errorPattern } of [
     name: "dry runs never apply remote migrations",
     args: ["--dry-run"],
     statuses: [0],
-    expected: [["deploy", "--dry-run"]],
+    expected: [["build"]],
   },
   {
     name: "migration and deployment use the same environment and config",
-    args: ["-e", "staging", "-c", "config folder/wrangler.jsonc"],
+    args: ["-e", "staging", "-c", "config folder/cloudflare.config.ts"],
     statuses: [0, 0],
     expected: [
-      [...migration, ...target],
+      [
+        "d1",
+        "migrations",
+        "apply",
+        stagingId,
+        "--dir",
+        migrationsDir,
+        ...target,
+      ],
       ["deploy", ...target],
     ],
   },
@@ -61,22 +84,7 @@ for (const { name, args, statuses, expected, code = 0, errorPattern } of [
       "env files/staging.env",
     ],
     statuses: [0, 0],
-    expected: [
-      [
-        ...migration,
-        "--env-file",
-        "env files/base.env",
-        "--env-file",
-        "env files/staging.env",
-      ],
-      [
-        "deploy",
-        "--env-file",
-        "env files/base.env",
-        "--env-file",
-        "env files/staging.env",
-      ],
-    ],
+    expected: [migration, ["deploy"]],
   },
   {
     name: "invalid release flags fail before any remote command",
@@ -87,7 +95,24 @@ for (const { name, args, statuses, expected, code = 0, errorPattern } of [
     errorPattern: /Unknown option '--dryrun'/,
   },
 ]) {
-  test(name, async () => {
+  test(name, async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "cody-deploy-"));
+    t.after(() => rm(cwd, { force: true, recursive: true }));
+    if (args.includes("-c")) {
+      await mkdir(join(cwd, "config folder"));
+      await writeFile(
+        join(cwd, "config folder/cloudflare.config.ts"),
+        `export default ({ mode }) => ({ worker: { name: "fixture", compatibilityDate: "2026-08-04", env: { CODY_DB: { type: "d1", id: mode === "staging" ? "${stagingId}" : undefined } } } });`,
+      );
+    }
+    if (args.includes("--env-file")) {
+      await mkdir(join(cwd, "env files"));
+      await writeFile(join(cwd, "env files/base.env"), "DEPLOY_FIXTURE=base");
+      await writeFile(
+        join(cwd, "env files/staging.env"),
+        "DEPLOY_FIXTURE=staging",
+      );
+    }
     const harness = `
       import assert from "node:assert/strict";
       import childProcess from "node:child_process";
@@ -95,6 +120,9 @@ for (const { name, args, statuses, expected, code = 0, errorPattern } of [
       const statuses = ${JSON.stringify(statuses)};
       childProcess.spawnSync = (command, args, options) => {
         assert.equal(command, process.execPath);
+        assert.ok(args[0].endsWith("/cf/bin/cf"));
+        if (${args.includes("--env-file")}) assert.equal(options.env.DEPLOY_FIXTURE, "staging");
+        if (${args.includes("-c")}) assert.equal(options.cwd, ${JSON.stringify(join(cwd, "config folder"))});
         assert.equal(options.env.CI, "true");
         assert.notEqual(options.shell, true);
         console.log("RELEASE_CALL " + JSON.stringify(args.slice(1)));
@@ -108,11 +136,11 @@ for (const { name, args, statuses, expected, code = 0, errorPattern } of [
     let result;
     try {
       result = {
-        ...(await execute(process.execPath, [
-          "--input-type=module",
-          "--eval",
-          harness,
-        ])),
+        ...(await execute(
+          process.execPath,
+          ["--input-type=module", "--eval", harness],
+          { cwd },
+        )),
         code: 0,
       };
     } catch (error) {

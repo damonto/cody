@@ -5,9 +5,14 @@
     "declaration": true,
     "emitDeclarationOnly": true,
     "noEmit": false,
-    "rootDir": "src",
+    "rootDir": ".",
     "outDir": ".generated/worker",
     "tsBuildInfoFile": ".generated/worker.tsbuildinfo"
   },
-  "include": ["worker-configuration.d.ts", "src/**/*.ts", "src/**/*.json"]
+  "include": [
+    "cloudflare.config.ts",
+    ".cloudflare/types/index.d.ts",
+    "src/**/*.ts",
+    "src/**/*.json"
+  ]
 }

@@ -69,8 +69,9 @@ export class PairedWebSocket extends EventTarget {
       typeof message === "string"
         ? Buffer.byteLength(message)
         : message.byteLength;
-    if (!this.peer?.reserve(size)) return;
-    this.peer.enqueue(
+    const peer = this.peer;
+    if (!peer || !peer.#reserve(size)) return;
+    peer.enqueue(
       new MessageEvent("message", {
         data: typeof message === "string" ? message : copyBinary(message),
       }),
@@ -80,7 +81,7 @@ export class PairedWebSocket extends EventTarget {
   close(code?: number, reason?: string): void {
     if (this.sentClose) return;
     this.sentClose = true;
-    this.peer?.receiveClose(code ?? 1005, reason ?? "");
+    if (this.peer) this.peer.#receiveClose(code ?? 1005, reason ?? "");
   }
 
   serializeAttachment(value: unknown): void {
@@ -91,18 +92,18 @@ export class PairedWebSocket extends EventTarget {
     return structuredClone(this.attachment);
   }
 
-  private receiveClose(code: number, reason: string): void {
+  #receiveClose(code: number, reason: string): void {
     if (this.receivedClose) return;
     this.receivedClose = true;
     if (!this.allowHalfOpen && !this.sentClose) {
       // Without half-open, the runtime answers a close frame automatically.
       this.sentClose = true;
-      this.peer?.receiveClose(code, reason);
+      if (this.peer) this.peer.#receiveClose(code, reason);
     }
     this.enqueue(new CloseEvent("close", { code, reason, wasClean: true }));
   }
 
-  private reserve(bytes: number): boolean {
+  #reserve(bytes: number): boolean {
     if (this.receivedClose) return false;
     if (
       bytes > MAX_WEBSOCKET_MESSAGE_BYTES ||

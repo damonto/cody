@@ -24,10 +24,10 @@ export/import and requires sqlite3. Health, caches and unrecorded usage are excl
   --resume <id>   Resume using the local state file
   --abort <id>    Restore source scheduling before target activation
   --state-dir    Local progress directory (default: .cody-transfer)
-  --from-config  Source Wrangler config (default: auto-discovered)
-  --to-config    Target Wrangler config (default: auto-discovered)
-  --from-env     Source Wrangler environment
-  --to-env       Target Wrangler environment
+  --from-config  Source project config (default: cloudflare.config.ts)
+  --to-config    Target project config (default: cloudflare.config.ts)
+  --from-env     Source project mode or legacy Wrangler environment
+  --to-env       Target project mode or legacy Wrangler environment
 
 Set SOURCE_/TARGET_DATABASE_URL and SOURCE_/TARGET_CONFIG_ENCRYPTION_KEY
 (or shared CONFIG_ENCRYPTION_KEY). Cloudflare uses Wrangler login and project

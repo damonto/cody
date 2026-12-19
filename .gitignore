@@ -1,5 +1,9 @@
 node_modules/
 .wrangler/
+.cloudflare/*
+!.cloudflare/types/
+.cloudflare/types/*
+!.cloudflare/types/index.d.ts
 dist/
 .generated/
 config.json
