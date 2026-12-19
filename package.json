@@ -50,7 +50,7 @@
     "wrangler": "^4.173.1"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.13",
     "@hono/zod-validator": "^0.9.1",
     "@js-temporal/polyfill": "^0.5.1",
     "@libsql/client": "^0.18.0",
