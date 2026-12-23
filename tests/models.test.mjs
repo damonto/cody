@@ -147,6 +147,34 @@ test("catalog metadata rejects duplicate IDs, unknown efforts, and invalid conte
   }
 });
 
+test("Codex uses the visible route's catalog windows for a namespaced upstream model", async (t) => {
+  const slug = "deepseek-v4.1-flash";
+  const upstreamId = `deepseek/${slug}`;
+  const config = modelConfig();
+  config.providers[0].models = [upstreamId];
+  config.model_routes = { [slug]: { model: upstreamId } };
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: [{ id: upstreamId, context_window: 1_048_576 }] }),
+  );
+  const { env } = healthEnvironment();
+  const response = await handleModels(
+    new Request("https://gateway.example/v1/models", {
+      headers: { "user-agent": "Codex CLI" },
+    }),
+    env,
+    config,
+    config.api_keys[0],
+  );
+  assert.equal(response.status, 200);
+  const { models } = await response.json();
+  assert.deepEqual(
+    models.map((model) => model.slug),
+    [slug],
+  );
+  assert.equal(models[0].context_window, 500_000);
+  assert.equal(models[0].max_context_window, 1_048_576);
+});
+
 test("the same catalog metadata serves Codex and Anthropic routes", async (t) => {
   const config = modelConfig();
   config.providers[0].models = [
@@ -167,6 +195,7 @@ test("the same catalog metadata serves Codex and Anthropic routes", async (t) =>
           id: "gpt-6.2-sol",
           input_modalities: ["text", "pdf"],
           context_window: 300_000,
+          max_context_window: 300_000,
           priority: 17,
         },
         {
@@ -211,7 +240,7 @@ test("the same catalog metadata serves Codex and Anthropic routes", async (t) =>
   );
   const sol = codex.models[1];
   assert.equal(sol.display_name, "GPT-6.2-Sol");
-  assert.equal(sol.context_window, 300_000);
+  assert.equal(sol.context_window, 500_000);
   assert.equal(sol.max_context_window, 872_000);
   assert.equal(sol.priority, 17);
   assert.equal(sol.default_reasoning_level, "medium");
@@ -281,7 +310,13 @@ test("Codex catalog recognition uses the upstream envelope before deduplication"
       });
     return Response.json({
       models: [
-        { slug: "shared", id: "vendor-id", display_name: "Codex metadata" },
+        {
+          slug: "shared",
+          id: "vendor-id",
+          display_name: "Codex metadata",
+          context_window: 128_000,
+          max_input_tokens: 256_000,
+        },
       ],
     });
   });
@@ -307,6 +342,8 @@ test("Codex catalog recognition uses the upstream envelope before deduplication"
       ["alias", "Codex metadata"],
     ],
   );
+  assert.equal(models[0].context_window, 128_000);
+  assert.equal(models[0].max_context_window, 256_000);
   const { data } = await getModels("Claude Code");
   assert.equal(
     data.find(({ id }) => id === "shared").display_name,

@@ -118,20 +118,11 @@ export function codexModelInfo(entry: ClientModel): JsonObject {
       ? modelPrioritySchema.safeParse(source.priority)
       : undefined;
   const upstreamInputLimit = tokenLimit(raw.max_input_tokens);
-  const upstreamContext =
-    tokenLimit(source.context_window) ?? upstreamInputLimit;
-  const upstreamMaxContext =
-    tokenLimit(source.max_context_window) ?? upstreamInputLimit;
-  let context = upstreamContext;
-  let maxContext = upstreamMaxContext;
-  if (metadata) {
-    // Keep a limit supplied upstream when the corresponding local fallback would contradict it.
-    context ??= Math.min(
-      metadata.context_window,
-      upstreamMaxContext ?? Infinity,
-    );
-    maxContext ??= Math.max(metadata.max_context_window, context);
-  }
+  const { context_window, max_context_window } = metadata ?? {
+    context_window: tokenLimit(source.context_window) ?? upstreamInputLimit,
+    max_context_window:
+      tokenLimit(source.max_context_window) ?? upstreamInputLimit,
+  };
   const messages = isObject(source.model_messages) ? source.model_messages : {};
   const tokenBudget = messages.token_budget;
   const description =
@@ -151,8 +142,8 @@ export function codexModelInfo(entry: ClientModel): JsonObject {
     input_modalities: modalities.filter((modality) =>
       CODEX_INPUT_MODALITIES.some((supported) => supported === modality),
     ),
-    context_window: context,
-    max_context_window: maxContext,
+    context_window,
+    max_context_window,
     default_reasoning_level: defaultReasoning,
     supported_reasoning_levels: reasoning,
     supports_experimental_context: false,

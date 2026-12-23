@@ -94,7 +94,7 @@
       "description": "Test metadata for DeepSeek-Flash",
       "priority": 101,
       "input_modalities": ["text", "image"],
-      "context_window": 1048576,
+      "context_window": 500000,
       "max_context_window": 1048576,
       "supported_reasoning_levels": ["low", "high", "max"]
     },

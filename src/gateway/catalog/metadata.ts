@@ -44,7 +44,7 @@ export type ModelMetadata = z.output<typeof modelSchema>;
 const catalog = modelCatalogSchema.parse(models);
 const catalogById = new Map(catalog.models.map((model) => [model.id, model]));
 // Bump the version when rendered catalogs change.
-export const MODEL_TEMPLATES_CACHE_IDENTITY = JSON.stringify([3, catalog]);
+export const MODEL_TEMPLATES_CACHE_IDENTITY = JSON.stringify([4, catalog]);
 
 export function modelMetadata(
   id: string,
