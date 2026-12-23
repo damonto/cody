@@ -110,7 +110,7 @@
         "text",
         "image"
       ],
-      "context_window": 500000,
+      "context_window": 272000,
       "max_context_window": 872000,
       "supported_reasoning_levels": [
         "low",
@@ -169,7 +169,7 @@
         "text",
         "image"
       ],
-      "context_window": 1048576,
+      "context_window": 500000,
       "max_context_window": 1048576,
       "supported_reasoning_levels": [
         "low",
@@ -185,7 +185,7 @@
       "input_modalities": [
         "text"
       ],
-      "context_window": 1048576,
+      "context_window": 500000,
       "max_context_window": 1048576,
       "supported_reasoning_levels": [
         "low",
@@ -202,7 +202,7 @@
         "text",
         "image"
       ],
-      "context_window": 1048576,
+      "context_window": 500000,
       "max_context_window": 1048576,
       "supported_reasoning_levels": [
         "low",
@@ -218,7 +218,7 @@
       "input_modalities": [
         "text"
       ],
-      "context_window": 1048576,
+      "context_window": 500000,
       "max_context_window": 1048576,
       "supported_reasoning_levels": [
         "low",
@@ -235,7 +235,7 @@
         "text",
         "image"
       ],
-      "context_window": 1048576,
+      "context_window": 500000,
       "max_context_window": 1048576,
       "supported_reasoning_levels": [
         "low",
@@ -253,7 +253,7 @@
         "text",
         "image"
       ],
-      "context_window": 1048576,
+      "context_window": 500000,
       "max_context_window": 1048576,
       "supported_reasoning_levels": [
         "low",
@@ -271,7 +271,7 @@
         "text",
         "image"
       ],
-      "context_window": 1048576,
+      "context_window": 500000,
       "max_context_window": 1048576,
       "supported_reasoning_levels": [
         "low",
@@ -289,7 +289,7 @@
         "text",
         "image"
       ],
-      "context_window": 1000000,
+      "context_window": 500000,
       "max_context_window": 1000000,
       "supported_reasoning_levels": [
         "low",
@@ -300,15 +300,15 @@
       ]
     },
     {
-      "id": "claude-opus-5-5",
-      "display_name": "Opus 5.5",
+      "id": "claude-opus-5-6",
+      "display_name": "Opus 5.6",
       "description": "For complex agentic coding and enterprise work.",
       "priority": 402,
       "input_modalities": [
         "text",
         "image"
       ],
-      "context_window": 1000000,
+      "context_window": 500000,
       "max_context_window": 1000000,
       "supported_reasoning_levels": [
         "low",
@@ -319,15 +319,15 @@
       ]
     },
     {
-      "id": "claude-sonnet-5-5",
-      "display_name": "Sonnet 5.5",
+      "id": "claude-sonnet-5-6",
+      "display_name": "Sonnet 5.6",
       "description": "The best combination of speed and intelligence.",
       "priority": 403,
       "input_modalities": [
         "text",
         "image"
       ],
-      "context_window": 1000000,
+      "context_window": 500000,
       "max_context_window": 1000000,
       "supported_reasoning_levels": [
         "low",
