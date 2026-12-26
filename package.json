@@ -59,7 +59,7 @@
     "@peculiar/x509": "3.1.0",
     "@reclaimprotocol/tls": "0.2.0",
     "@vercel/functions": "^4.0.5",
-    "hono": "^5.0.3",
+    "hono": "^5.0.5",
     "ioredis": "^6.2.0",
     "jose": "^6.3.1",
     "pg": "^8.23.1",
