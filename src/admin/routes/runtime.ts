@@ -15,6 +15,7 @@ import { currentConfig, type AdminContext } from "../context.ts";
 import {
   healthListSchema,
   runtimeQuerySchema,
+  sessionListQuerySchema,
   sessionListSchema,
 } from "../schema.ts";
 import { validate } from "../validation.ts";
@@ -40,9 +41,15 @@ async function runtime(
   if (!client)
     throw new HTTPException(400, { message: "Select a current client" });
   const url = new URL(`https://cody.internal/v1/${path}`);
-  for (const name of ["scope", "cursor", "limit", "model"] as const) {
+  for (const name of [
+    "scope",
+    "cursor",
+    "limit",
+    "model",
+    "session_id_contains",
+  ] as const) {
     const value = incoming.searchParams.get(name);
-    if (value) url.searchParams.set(name, value);
+    if (value !== null) url.searchParams.set(name, value);
   }
   const response = await gatewayApp.fetch(
     new Request(url, {
@@ -143,7 +150,7 @@ export const runtimeRoutes = new Hono<AdminContext>()
   .delete("/health/:id", validate("query", runtimeQuerySchema), (c) =>
     clear(c, `health/${encodeURIComponent(c.req.param("id"))}`),
   )
-  .get("/sessions", validate("query", runtimeQuerySchema), async (c) =>
+  .get("/sessions", validate("query", sessionListQuerySchema), async (c) =>
     c.json(sessionListSchema.parse(await (await call(c, "sessions")).json())),
   )
   .delete("/sessions", validate("query", runtimeQuerySchema), (c) =>

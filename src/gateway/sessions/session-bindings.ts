@@ -81,7 +81,7 @@ function invalidListQuery(requestLog: RequestLogContext): Response {
   });
   return openAiError(
     400,
-    `limit must be an integer from 1 to ${SESSION_LIST_MAX_LIMIT} and cursor must be valid`,
+    `limit must be an integer from 1 to ${SESSION_LIST_MAX_LIMIT}, cursor must be valid, and session_id_contains must be a single non-empty value if provided`,
     "invalid_request_error",
     "invalid_session_list_query",
   );
@@ -162,15 +162,35 @@ export async function handleSessionList(
 ): Promise<Response> {
   const limit = parseLimit(incomingUrl.searchParams.get("limit"));
   const cursor = decodeCursor(incomingUrl.searchParams.get("cursor"));
-  if (limit === undefined || cursor === undefined) {
+  const filters = incomingUrl.searchParams.getAll("session_id_contains");
+  const filter = filters[0]?.trim().toLowerCase();
+  if (
+    limit === undefined ||
+    cursor === undefined ||
+    filters.length > 1 ||
+    filter === ""
+  ) {
     return invalidListQuery(requestLog);
   }
 
   const registryName = await affinityRegistryName(client.id);
   const index = sessionIndex(env, registryName);
-  const page = await index.listPage(cursor, limit);
+  const page = await index.listPage(
+    cursor,
+    filter ? SESSION_LIST_MAX_LIMIT : limit,
+  );
+  const matches = filter
+    ? page.data.filter(({ session_id }) =>
+        session_id.toLowerCase().includes(filter),
+      )
+    : page.data;
+  // Resume after the last selected entry if this scan found more than one page.
+  const nextCursor =
+    matches.length > limit
+      ? matches[limit - 1].session_digest
+      : page.next_cursor;
   const entries = await mapWithConcurrency(
-    page.data,
+    matches.slice(0, limit),
     PROVIDER_FAN_OUT_CONCURRENCY,
     async (entry) => {
       const affinity = await sessionAffinity(
@@ -198,14 +218,13 @@ export async function handleSessionList(
       action: "list",
       count: data.length,
       limit,
-      has_more: page.next_cursor !== null,
+      has_more: nextCursor !== null,
     },
   });
   return sessionJsonResponse({
     object: "list",
     data,
-    next_cursor:
-      page.next_cursor === null ? null : encodeCursor(page.next_cursor),
+    next_cursor: nextCursor === null ? null : encodeCursor(nextCursor),
   });
 }
 

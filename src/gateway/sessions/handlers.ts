@@ -20,6 +20,17 @@ export async function handleSessions(
   matchedRoute: SessionAction,
   requestLog: RequestLogContext,
 ): Promise<Response> {
+  if (
+    request.method === "DELETE" &&
+    incomingUrl.searchParams.has("session_id_contains")
+  ) {
+    return openAiError(
+      400,
+      "session_id_contains is only supported when listing sessions",
+      "invalid_request_error",
+      "invalid_session_list_query",
+    );
+  }
   const models = incomingUrl.searchParams.getAll("model");
   const model = models[0];
   if (

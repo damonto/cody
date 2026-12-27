@@ -16,6 +16,8 @@ import {
   Loading,
   PageHeading,
 } from "@/components/common";
+import { useSessionBindings } from "@/features/runtime/use-session-bindings";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -40,11 +42,11 @@ type ClearAction =
   | { kind: "session"; sessionId: string; model: string | null };
 export default function Runtime() {
   const names = useEntityNames();
+  const [tab, setTab] = useState("health");
   const [selected, setSelected] = useState("");
   const [scope, setScope] = useState<"inference" | "catalog">(
     HealthScope.Inference,
   );
-  const [cursor, setCursor] = useState("");
   const [confirmation, setConfirmation] = useState<{
     action: ClearAction;
     title: string;
@@ -71,19 +73,9 @@ export default function Runtime() {
           { init: { signal } },
         ),
       ),
-    enabled: !!clientId,
+    enabled: !!clientId && tab === "health",
   });
-  const sessions = useQuery({
-    queryKey: ["runtime-sessions", clientId, cursor],
-    queryFn: ({ signal }) =>
-      read(
-        rpc.runtime.sessions.$get(
-          { query: { client_id: clientId, cursor: cursor || undefined } },
-          { init: { signal } },
-        ),
-      ),
-    enabled: !!clientId,
-  });
+  const sessions = useSessionBindings(tab === "sessions" ? clientId : "");
   const clear = useMutation({
     mutationFn: (action: ClearAction) => {
       const query = { client_id: clientId, scope };
@@ -105,11 +97,12 @@ export default function Runtime() {
         );
       return read(rpc.runtime.health[":id"].$delete({ param, query }));
     },
-    onSuccess: () => {
+    onSuccess: (_, action) => {
       toast.success("Runtime state updated");
       setConfirmation(null);
-      void queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
-      void queryClient.invalidateQueries({ queryKey: ["runtime-sessions"] });
+      const resource =
+        action.kind === "session" ? "runtime-sessions" : "runtime-health";
+      void queryClient.invalidateQueries({ queryKey: [resource] });
     },
     onError: (error) => toast.error(error.message),
   });
@@ -123,8 +116,11 @@ export default function Runtime() {
         <Button
           variant="outline"
           onClick={() => {
-            void health.refetch();
-            void sessions.refetch();
+            if (tab === "sessions")
+              void queryClient.invalidateQueries({
+                queryKey: ["runtime-sessions", clientId],
+              });
+            else void health.refetch();
           }}
           disabled={!clientId || health.isFetching || sessions.isFetching}
         >
@@ -149,7 +145,7 @@ export default function Runtime() {
               value={clientId}
               onChange={(value) => {
                 setSelected(value);
-                setCursor("");
+                sessions.first();
               }}
               options={clients.data.items.map((client) => ({
                 value: client.id,
@@ -172,7 +168,7 @@ export default function Runtime() {
               ]}
             />
           </div>
-          <Tabs defaultValue="health">
+          <Tabs value={tab} onValueChange={setTab}>
             <TabsList>
               <TabsTrigger value="health">
                 <ShieldCheck />
@@ -261,16 +257,24 @@ export default function Runtime() {
               </Card>
             </TabsContent>
             <TabsContent value="sessions" className="mt-4 space-y-3">
+              <Input
+                type="search"
+                className="max-w-sm"
+                aria-label="Search by session ID"
+                placeholder="Search by session ID"
+                value={sessions.search}
+                onChange={(event) => sessions.filter(event.target.value)}
+              />
               <Card className="overflow-hidden py-0 shadow-none">
                 {sessions.error && (
                   <div className="p-4">
                     <ErrorNotice error={sessions.error} />
                   </div>
                 )}
-                {!sessions.error && sessions.isPending && <Loading />}
-                {!sessions.error && !sessions.isPending && (
+                {!sessions.error && (
                   <DataTable
-                    data={sessions.data.data}
+                    loading={sessions.loading}
+                    data={sessions.rows}
                     columns={[
                       {
                         id: "session",
@@ -306,6 +310,7 @@ export default function Runtime() {
                       {
                         id: "updated",
                         header: "Last updated",
+                        meta: { sort: sessions.sortHeader("updated_at") },
                         cell: ({ row }) => (
                           <span className="text-xs">
                             {date(row.original.updated_at, timeZone)}
@@ -315,6 +320,7 @@ export default function Runtime() {
                       {
                         id: "expires",
                         header: "Expires",
+                        meta: { sort: sessions.sortHeader("expires_at") },
                         cell: ({ row }) => (
                           <span className="text-xs">
                             {date(row.original.expires_at, timeZone)}
@@ -347,7 +353,7 @@ export default function Runtime() {
                         ),
                       },
                     ]}
-                    empty="No active session bindings"
+                    empty={sessions.empty}
                   />
                 )}
               </Card>
@@ -355,16 +361,16 @@ export default function Runtime() {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={!cursor}
-                  onClick={() => setCursor("")}
+                  disabled={!sessions.hasPrevious}
+                  onClick={sessions.first}
                 >
                   First page
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={!sessions.data?.next_cursor}
-                  onClick={() => setCursor(sessions.data?.next_cursor ?? "")}
+                  disabled={!sessions.hasNext}
+                  onClick={sessions.next}
                 >
                   Next page
                 </Button>

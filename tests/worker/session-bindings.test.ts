@@ -25,6 +25,7 @@ async function seed(
   client: ClientApiKeyConfig,
   digestPrefix: string,
   active = true,
+  sessionId = `session-${digestPrefix}`,
 ) {
   const registry = await affinityRegistryName(client.id);
   const record: SessionAffinityRecord = {
@@ -32,7 +33,7 @@ async function seed(
     credential_id: "key",
     registry_name: registry,
     session_digest: digestPrefix.repeat(64),
-    session_id: `session-${digestPrefix}`,
+    session_id: sessionId,
     binding_id: crypto.randomUUID(),
     generation: 1,
     created_at: Date.now(),
@@ -56,10 +57,12 @@ async function list(
   client: ClientApiKeyConfig,
   limit: number,
   cursor: string | null = null,
+  filter?: string,
 ) {
   const url = new URL("https://gateway.example/sessions");
   url.searchParams.set("limit", String(limit));
   if (cursor !== null) url.searchParams.set("cursor", cursor);
+  if (filter !== undefined) url.searchParams.set("session_id_contains", filter);
   const request = new Request(url);
   const response = await handleSessionList(
     env,
@@ -95,6 +98,31 @@ test("stale pages advance without skipping or duplicating active sessions", asyn
   }
   expect(cursor).toBeNull();
   expect(seen).toEqual(["session-2", "session-3", "session-4", "session-5"]);
+});
+
+test("session search skips unrelated bindings and resumes after the last selected match", async () => {
+  const owner = client();
+  const unrelated = await seed(owner, "1", false);
+  const stale = await seed(owner, "2", false, "old-a.b");
+  await seed(owner, "3", true, "first-A.B");
+  await seed(owner, "4", true, "other-axb");
+  await seed(owner, "5", true, "last-a.B");
+  const search = (cursor: string | null) => list(owner, 1, cursor, "  A.b  ");
+  const first = await search(null);
+  expect(first.data).toEqual([]);
+  expect(first.next_cursor).not.toBeNull();
+  expect(
+    await unrelated.index.get(unrelated.record.session_digest),
+  ).not.toBeNull();
+  expect(await stale.index.get(stale.record.session_digest)).toBeNull();
+
+  const second = await search(first.next_cursor);
+  expect(second.data).toMatchObject([{ session_id: "first-A.B" }]);
+  expect(second.next_cursor).not.toBeNull();
+  expect(await search(second.next_cursor)).toMatchObject({
+    data: [{ session_id: "last-a.B" }],
+    next_cursor: null,
+  });
 });
 
 test("credential rotation preserves the client's session registry", async () => {

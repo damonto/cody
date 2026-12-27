@@ -1557,10 +1557,23 @@ test("runtime session proxy preserves model fields and forwards exact deletion s
       .toBe(true);
   }
   const query = `client_id=${encodeURIComponent(client.id)}`;
-  const list = async () =>
-    (await call(`/runtime/sessions?${query}`)).json<{
+  const list = async (filter = "") =>
+    (await call(`/runtime/sessions?${query}${filter}`)).json<{
       data: { model: string }[];
     }>();
+  const filter = `&session_id_contains=${sessionId.slice(2, 10).toUpperCase()}`;
+  expect((await list(filter)).data.map((row) => row.model).sort()).toEqual(
+    models,
+  );
+  expect((await list("&session_id_contains=alias")).data).toEqual([]);
+  expect(
+    (await call(`/runtime/sessions?${query}${filter}${filter}`)).status,
+  ).toBe(400);
+  for (const suffix of [filter, "&session_id_contains="]) {
+    expect(
+      (await call(`/runtime/sessions?${query}${suffix}`, "DELETE")).status,
+    ).toBe(400);
+  }
   expect((await list()).data.map((row) => row.model).sort()).toEqual(models);
   expect(
     (

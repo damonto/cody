@@ -40,6 +40,9 @@ export const runtimeQuerySchema = z.object({
   cursor: z.string().min(1).max(2048).optional(),
   limit: z.string().regex(/^\d+$/).optional(),
 });
+export const sessionListQuerySchema = runtimeQuerySchema.extend({
+  session_id_contains: z.string().trim().min(1).optional(),
+});
 export const healthListSchema = z.object({
   object: z.literal("list"),
   scope: z.enum(HealthScope),

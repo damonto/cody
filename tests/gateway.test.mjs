@@ -2596,11 +2596,32 @@ test("session endpoints validate methods, pagination, authentication, and sessio
     "?limit=0",
     "?limit=1001",
     "?cursor=invalid",
+    "?session_id_contains=%20",
+    "?session_id_contains=a&session_id_contains=b",
   ]) {
     const response = await worker.fetch(
       new Request(`https://gateway.example/sessions${search}`, {
         headers: { authorization: "Bearer client-key" },
       }),
+      env,
+      {},
+    );
+    assert.equal(response.status, 400);
+    assert.equal(
+      (await response.json()).error.code,
+      "invalid_session_list_query",
+    );
+  }
+
+  for (const path of ["sessions", "v1/sessions/example"]) {
+    const response = await worker.fetch(
+      new Request(
+        `https://gateway.example/${path}?session_id_contains=example`,
+        {
+          method: "DELETE",
+          headers: { authorization: "Bearer client-key" },
+        },
+      ),
       env,
       {},
     );

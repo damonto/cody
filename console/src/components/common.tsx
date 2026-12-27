@@ -2,7 +2,10 @@ import { useState, type ReactNode } from "react";
 import { tableFeatures, useTable, type ColumnDef } from "@tanstack/react-table";
 import {
   AlertCircle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   Copy,
   Inbox,
@@ -190,17 +193,25 @@ export function Choice({
   );
 }
 export { fieldErrors } from "@/lib/form-errors";
-const columnMeta: { variant?: "actions" } = {};
+const columnMeta: {
+  variant?: "actions";
+  sort?: {
+    direction?: "ascending" | "descending";
+    toggle: () => void;
+  };
+} = {};
 const features = tableFeatures({ columnMeta });
 export type DataColumn<T extends object> = ColumnDef<typeof features, T>;
 export function DataTable<T extends object>({
   data,
   columns,
   empty = "No records found",
+  loading = false,
 }: {
   data: T[];
   columns: DataColumn<T>[];
   empty?: string;
+  loading?: boolean;
 }) {
   const table = useTable({ features, data, columns });
   return (
@@ -209,6 +220,10 @@ export function DataTable<T extends object>({
         {table.getHeaderGroups().map((group) => (
           <TableRow key={group.id}>
             {group.headers.map((header) => {
+              const sort = header.column.columnDef.meta?.sort;
+              const Icon = sort?.direction
+                ? { ascending: ArrowUp, descending: ArrowDown }[sort.direction]
+                : ArrowUpDown;
               const Head =
                 header.column.columnDef.meta?.variant === "actions"
                   ? TableActionsHead
@@ -217,9 +232,22 @@ export function DataTable<T extends object>({
                 <Head
                   key={header.id}
                   colSpan={header.colSpan}
+                  aria-sort={sort?.direction}
                   className="h-11 bg-muted/30 text-xs"
                 >
-                  <table.FlexRender header={header} />
+                  {sort ? (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="-ml-2"
+                      onClick={sort.toggle}
+                    >
+                      <table.FlexRender header={header} />
+                      <Icon aria-hidden="true" />
+                    </Button>
+                  ) : (
+                    <table.FlexRender header={header} />
+                  )}
                 </Head>
               );
             })}
@@ -227,7 +255,7 @@ export function DataTable<T extends object>({
         ))}
       </TableHeader>
       <TableBody>
-        {table.getRowModel().rows.length ? (
+        {!loading && table.getRowModel().rows.length ? (
           table.getRowModel().rows.map((row) => (
             <TableRow key={row.id}>
               {row.getAllCells().map((cell) => {
@@ -246,7 +274,7 @@ export function DataTable<T extends object>({
         ) : (
           <TableRow>
             <TableCell colSpan={columns.length}>
-              <Empty title={empty} />
+              {loading ? <Loading /> : <Empty title={empty} />}
             </TableCell>
           </TableRow>
         )}
