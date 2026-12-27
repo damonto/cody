@@ -94,7 +94,7 @@ export function resourceRequest(
       provider.model_settings ?? {},
     ).find(([, value]) => value.id === childId)!;
     provider.model_settings![model] = {
-      id: existing.id,
+      ...existing,
       context_window: context_window ?? undefined,
     };
     const prices = config.model_prices ?? [];

@@ -223,6 +223,7 @@ export function projectConfiguration(
         provider_id: id,
         model,
         position,
+        disabled: model_settings?.[model]?.disabled ? 1 : 0,
         context_window: model_settings?.[model]?.context_window ?? null,
       });
     }

@@ -182,6 +182,53 @@ test("unconstrained routes resolve globally and providers remain priority ordere
   );
 });
 
+test("model switches apply to the resolved target without falling through a disabled alias", () => {
+  const scoped = structuredClone(config);
+  const key = scoped.api_keys[0];
+  const primary = scoped.providers[1];
+  primary.model_settings = { "upstream-chat": { disabled: true } };
+  primary.model_routes = { "provider-alias": { model: "upstream-chat" } };
+  key.model_routes = {
+    "client-alias": { model: "upstream-chat" },
+    "provider-alias": { model: "review-model" },
+  };
+  const targets = (name) =>
+    resolveModelRoute(scoped, key, name).targets.map(
+      ({ provider, upstreamModel }) => [provider.id, upstreamModel],
+    );
+
+  for (const name of ["upstream-chat", "gpt-5.6-sol", "client-alias"])
+    assert.deepEqual(targets(name), [["secondary", "upstream-chat"]]);
+  assert.deepEqual(targets("provider-alias"), [["secondary", "review-model"]]);
+  assert.deepEqual(targets("review-model"), [
+    ["primary", "review-model"],
+    ["secondary", "review-model"],
+  ]);
+  scoped.providers[0].model_settings = { "upstream-chat": { disabled: true } };
+  assert.deepEqual(targets("gpt-5.6-sol"), []);
+});
+
+test("session affinity follows per-provider model disable and re-enable", async () => {
+  const { env } = routingEnvironment();
+  const scoped = structuredClone(config);
+  const primary = scoped.providers[1];
+  const session = { clientId: client.id, sessionId: "model-switch" };
+  const select = async () => {
+    const route = resolveModelRoute(scoped, client, "gpt-5.6-sol");
+    const { target, affinity } = await selectAvailableProviderWithDetails(
+      env,
+      route,
+      { session },
+    );
+    return [target.provider.id, affinity.status];
+  };
+  assert.deepEqual(await select(), ["primary", "created"]);
+  primary.model_settings = { "upstream-chat": { disabled: true } };
+  assert.deepEqual(await select(), ["secondary", "rebound"]);
+  primary.model_settings["upstream-chat"].disabled = false;
+  assert.deepEqual(await select(), ["primary", "rebound"]);
+});
+
 test("an unconfigured upstream model is not marked as a route", () => {
   const route = resolveModelRoute(config, client, "review-model");
   assert.deepEqual(

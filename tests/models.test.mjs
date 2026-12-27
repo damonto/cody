@@ -909,6 +909,77 @@ test("invalid shared model cache payloads and lifetimes are rebuilt", async (t) 
   clearModelsCacheForTests();
 });
 
+for (const [userAgent, empty] of [
+  ["OpenAI-SDK", { object: "list", data: [] }],
+  ["Codex CLI", { models: [] }],
+  ["claude-cli", { data: [], has_more: false, first_id: null, last_id: null }],
+]) {
+  test(`${userAgent} catalogs drop disabled models and aliases even with a warm cache`, async (t) => {
+    clearModelsCacheForTests();
+    t.after(clearModelsCacheForTests);
+    const config = modelConfig();
+    const [provider] = config.providers;
+    const [client] = config.api_keys;
+    const model = "gpt-6.2-sol";
+    const other = "claude-sonnet-5-5";
+    provider.models = [model, other];
+    config.model_routes = { global: { model } };
+    client.model_routes = { client: { model } };
+    provider.model_routes = { provider: { model } };
+    const { env } = healthEnvironment();
+    env.MODELS_CACHE_TTL_SECONDS = "60";
+    const fetch = t.mock.method(globalThis, "fetch", async () =>
+      Response.json({ data: [{ id: model }, { id: other }] }),
+    );
+    const catalog = async () => {
+      const request = new Request("https://gateway.example/v1/models", {
+        headers: { "user-agent": userAgent },
+      });
+      const response = await handleModels(request, env, config, client);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const ids = (payload) =>
+      (payload.models ?? payload.data).map((entry) => entry.slug ?? entry.id);
+    const aliases = [model, "global", "client", "provider"];
+    assert.deepEqual(ids(await catalog()), [...aliases, other]);
+
+    provider.model_settings = { [model]: { disabled: true } };
+    assert.deepEqual(ids(await catalog()), [other]);
+    provider.model_settings[other] = { disabled: true };
+    assert.deepEqual(await catalog(), empty);
+    assert.equal(fetch.mock.callCount(), 2);
+
+    provider.model_settings[model].disabled = false;
+    assert.deepEqual(ids(await catalog()), aliases);
+  });
+}
+
+test("an enabled provider still supplies a disabled model's ID and alias", async (t) => {
+  const config = modelConfig(2);
+  config.providers[0].model_settings = { model: { disabled: true } };
+  config.model_routes = { alias: { model: "model" } };
+  const { env } = healthEnvironment();
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: [{ id: "model" }] }),
+  );
+  const response = await handleModels(
+    modelRequest(),
+    env,
+    config,
+    config.api_keys[0],
+  );
+  assert.deepEqual(
+    (await response.json()).data.map(({ id }) => id),
+    ["model", "alias"],
+  );
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(
+    fetch.mock.calls[0].arguments[0].url,
+    "https://provider-1.example/v1/models",
+  );
+});
+
 test("model catalogs reflect each client's per-key model routes", async () => {
   clearModelsCacheForTests();
   const config = modelConfig();

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { config as configFixture, usage } from "./admin/fixtures.ts";
@@ -22,6 +22,7 @@ import { createSqliteDatabase } from "../src/platform/standard/sql/sqlite.ts";
 import { checkExpiredUsageCorrection } from "./helpers/expired-usage.ts";
 import { checkIncrementalConfiguration } from "./helpers/entity-configuration.ts";
 import { createTestPostgresDatabase } from "./helpers/postgres.mjs";
+import { newCodexProvider } from "./helpers/native-provider-fixtures.ts";
 
 const KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -184,6 +185,55 @@ for (const [dialect, create] of Object.entries(factories)) {
     await applyMigrations(db, migrationDirectories(dialect, ROOT));
     await checkExpiredUsageCorrection(db);
   });
+  test(`${dialect}: existing models and snapshots without a disabled flag remain enabled`, async (t) => {
+    const db = await create();
+    t.after(() => db.close());
+    const directory = migrationDirectories(dialect, ROOT)[0];
+    const migration = "0022_provider_model_disabled.sql";
+    for (const name of (await readdir(directory)).sort())
+      if (name.endsWith(".sql") && name < migration)
+        await db.exec(await readFile(`${directory}/${name}`, "utf8"));
+    const { id } = await db
+      .prepare("SELECT id FROM providers WHERE type = 'codex'")
+      .first();
+    const modelId = crypto.randomUUID();
+    await db
+      .prepare(
+        "INSERT INTO provider_models (id, provider_id, model, position, version, created_at, updated_at) VALUES (?, ?, 'model', 0, 1, 1, 1)",
+      )
+      .bind(modelId, id)
+      .run();
+    const provider = {
+      ...newCodexProvider(),
+      id,
+      models: ["model"],
+      model_settings: { model: { id: modelId } },
+    };
+    await db
+      .prepare(
+        "INSERT INTO config_snapshots (version, config_json, actor, created_at) VALUES (1, ?, 'test', 1)",
+      )
+      .bind(JSON.stringify({ providers: [provider], api_keys: [] }))
+      .run();
+    await db.exec("UPDATE config_meta SET version = 1 WHERE id = 1");
+    await db.exec(await readFile(`${directory}/${migration}`, "utf8"));
+    assert.deepEqual(
+      await db.prepare("SELECT id, disabled FROM provider_models").first(),
+      { id: modelId, disabled: 0 },
+    );
+    const store = new ControlStore(db, KEY);
+    await db.exec("UPDATE provider_models SET disabled = 1");
+    const restored = await store.restore(1, 1, "test");
+    assert.deepEqual(restored.config.providers[0].model_settings.model, {
+      id: modelId,
+      disabled: false,
+    });
+    assert.deepEqual(
+      (await store.revision(1)).providers[0].model_settings,
+      provider.model_settings,
+    );
+  });
+
   test(`${dialect}: migrations apply once`, async (t) => {
     const db = await create();
     t.after(() => db.close());
@@ -201,6 +251,7 @@ for (const [dialect, create] of Object.entries(factories)) {
       "0017_siwc_host.sql",
       "0018_cache_write_durations.sql",
       "0021_enforce_provider_types.sql",
+      "0022_provider_model_disabled.sql",
       "1001_object_storage.sql",
     ]);
     assert.deepEqual(

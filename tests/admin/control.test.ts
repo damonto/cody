@@ -313,6 +313,36 @@ test("native singleton settings have their own resource and cannot write credent
   ).toBe(400);
   expect((await store().current()).providers).toHaveLength(1);
 });
+test.each(["codex", "claude"])(
+  "%s preserves omitted model flags until the model is removed",
+  async (type) => {
+    const path = `/native-providers/${type}`;
+    const settings = {
+      type,
+      name: type,
+      priority: 100,
+      disabled: true,
+      models: ["model"],
+    };
+    const saveSettings = async (version: number, changes = {}) => {
+      const response = await call(path, "PUT", {
+        version,
+        settings: { ...settings, ...changes },
+      });
+      expect(response.status).toBe(200);
+    };
+    await saveSettings(0, { model_settings: { model: { disabled: true } } });
+    await saveSettings(1, { priority: 200 });
+    expect(await (await call(path)).json()).toMatchObject({
+      item: { model_settings: { model: { disabled: true } } },
+    });
+    await saveSettings(2, { models: [] });
+    await saveSettings(3);
+    expect(await (await call(path)).json()).toMatchObject({
+      item: { model_settings: { model: { disabled: false } } },
+    });
+  },
+);
 test("removing clients preserves their identity for history without an archive API", async () => {
   const view = await save();
   const id = view.config.api_keys[0].id;
@@ -434,6 +464,75 @@ async function pricingFixture() {
   const path = `/providers/${provider.id}/models/${modelId}/pricing`;
   return { view, modelId, pricing, path };
 }
+
+test("model switches preserve identity, context, routes and prices across edits and restores", async () => {
+  const input = config();
+  input.providers[0].model_routes = { local: { model: "real-model" } };
+  input.api_keys[0].model_routes = {
+    client: { model: "real-model", providers: ["provider"] },
+  };
+  const { config: initial } = await store().save(input, 0, "test");
+  const provider = initial.providers[0];
+  const path = `/providers/${provider.id}`;
+  const model = provider.model_settings!["real-model"];
+  expect(model.disabled).toBe(false);
+  const toggle = (version: number, disabled: unknown) =>
+    call(path, "PUT", {
+      version,
+      provider: {
+        ...withoutId(provider),
+        model_settings: { "real-model": { disabled } },
+      },
+    });
+  expect((await toggle(1, "true")).status).toBe(400);
+  expect((await toggle(1, true)).status).toBe(200);
+  expect((await toggle(1, false)).status).toBe(409);
+  const modelPath = `${path}/models/${model.id}`;
+  expect(await (await call(modelPath)).json()).toMatchObject({
+    item: { ...model, name: "real-model", disabled: true },
+  });
+  const current = await store().current();
+  expect(current.providers[0]).toMatchObject({
+    disabled: false,
+    models: provider.models,
+    model_routes: provider.model_routes,
+    model_settings: { "real-model": { ...model, disabled: true } },
+  });
+  expect(current.api_keys[0].model_routes).toEqual(
+    initial.api_keys[0].model_routes,
+  );
+  expect(current.model_routes).toEqual(initial.model_routes);
+  const price = initial.model_prices![0];
+  expect(current.model_prices![0]).toMatchObject({
+    id: price.id,
+    pricing: price.pricing,
+  });
+  const updated = await call(`${modelPath}/pricing`, "PUT", {
+    version: 2,
+    pricing: { ...price.pricing, currency: "EUR" },
+    context_window: 200_000,
+  });
+  expect(updated.status).toBe(200);
+  expect(
+    (await store().current()).providers[0].model_settings!["real-model"],
+  ).toEqual({
+    id: model.id,
+    disabled: true,
+    context_window: 200_000,
+  });
+  expect((await toggle(3, false)).status).toBe(200);
+  expect(
+    (await store().current()).providers[0].model_settings!["real-model"],
+  ).toEqual({
+    id: model.id,
+    disabled: false,
+    context_window: 200_000,
+  });
+  const restored = await store().restore(2, 4, "test");
+  expect(restored.config.providers[0].model_settings).toEqual(
+    current.providers[0].model_settings,
+  );
+});
 
 test("model pricing requires both fields and the owning provider and replaces all separate writes", async () => {
   const { view, modelId, pricing, path } = await pricingFixture();

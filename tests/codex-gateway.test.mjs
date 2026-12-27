@@ -488,22 +488,34 @@ test("Codex catalogs preserve native ModelInfo and append configured gateway mod
     accountIds.push(request.headers.get("chatgpt-account-id"));
     return Response.json({ models: [info] });
   });
-  const response = await handleModels(
-    new Request("https://gateway.example/models", {
-      headers: { "user-agent": "Codex CLI" },
-    }),
-    f.env,
-    f.config,
-    f.client,
-  );
-  assert.equal(response.status, 200);
+  const discover = async () => {
+    const response = await handleModels(
+      new Request("https://gateway.example/models", {
+        headers: { "user-agent": "Codex CLI" },
+      }),
+      f.env,
+      f.config,
+      f.client,
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const { models } = await discover();
   assert.deepEqual(accountIds, ["account-1"]);
-  const { models } = await response.json();
   assert.deepEqual(models.slice(0, 2), [info, { ...info, slug: alias }]);
   assert.equal(models.length, 3);
   assert.equal(models[2].slug, "gemini-3.8-flash");
   assert.equal(models[2].display_name, "Gemini 3.8 Flash");
   assert.equal(models[2].supports_experimental_context, false);
+
+  f.config.providers[0].model_settings = { [MODEL]: { disabled: true } };
+  const gatewayOnly = await discover();
+  assert.deepEqual(
+    gatewayOnly.models.map(({ slug }) => slug),
+    [alias, "gemini-3.8-flash"],
+  );
+  assert.equal(gatewayOnly.models[0].display_name, "Backup");
+  assert.deepEqual(accountIds, ["account-1"]);
 });
 
 test("a rejected catalog account cools so the next request can use another account", async (t) => {

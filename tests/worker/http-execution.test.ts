@@ -282,6 +282,24 @@ test("background Responses survive a disconnect and deduplicate retrieval and ca
   );
   expect(foreignContinuation.status).toBe(404);
   expect(upstream).toHaveBeenCalledTimes(1);
+  // Disabling the model blocks new turns, but leaves the accepted job accessible.
+  provider.model_settings = { model: { disabled: true } };
+  await setTestConfiguration(
+    env.CODY_DB,
+    "gateway-config",
+    JSON.stringify(config),
+  );
+  const continuation = await dispatch(
+    request(
+      "/responses",
+      JSON.stringify({ model: "model", previous_response_id: id }),
+    ),
+  );
+  expect(continuation.status).toBe(400);
+  expect(await continuation.json()).toMatchObject({
+    error: { code: "model_not_found" },
+  });
+  expect(upstream).toHaveBeenCalledTimes(1);
   const [poll, cancel, resume] = await Promise.all([
     retrieve(),
     retrieve("/cancel", "client-secret", "POST"),

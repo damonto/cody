@@ -941,6 +941,16 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
     return undefined;
   }
 
+  private closeForUnavailableModel(model: string): Promise<void> {
+    return this.closeAll(1008, "model unavailable", "model_unavailable", {
+      clientMessage: gatewayErrorEvent(
+        400,
+        `Model ${model} is not available for this API key`,
+        "model_not_found",
+      ),
+    });
+  }
+
   private async processFirstFrame(
     message: WebSocketMessage,
     receivedAt: number,
@@ -1020,18 +1030,8 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
         requiredCapabilities: ["supports_websocket"],
       },
     );
-    if (route.targets.length === 0) {
-      safeSend(
-        this.clientSocket(),
-        gatewayErrorEvent(
-          400,
-          `Model ${frame.model} is not available for this API key`,
-          "model_not_found",
-        ),
-      );
-      await this.closeAll(1008, "model unavailable", "model_unavailable");
-      return;
-    }
+    if (route.targets.length === 0)
+      return this.closeForUnavailableModel(frame.model);
 
     const attempt: FirstFrameAttempt = {
       requestId: claimed.next.request_id,
@@ -1355,6 +1355,8 @@ export class ResponsesWebSocketProxyCore implements WebSocketHandler {
             requiredCapabilities: ["supports_websocket"],
           },
         );
+        if (route.targets.length === 0 && route.hasDisabledTarget)
+          return this.closeForUnavailableModel(frame.model);
         const boundSessionId =
           current.header_session_id ?? current.current_session_id;
         const sessionId = boundSessionId ?? frame.sessionId;

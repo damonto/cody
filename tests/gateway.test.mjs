@@ -556,6 +556,50 @@ test("alpha search does not forward when no provider declares web search support
   assert.equal(calls, 0);
 });
 
+test("disabled models stop HTTP, streaming and search requests before upstream I/O", async (t) => {
+  const config = gatewayConfig();
+  config.providers[0].model_settings = { "upstream-chat": { disabled: true } };
+  const fetchMock = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(),
+  );
+  const search = { commands: { search_query: [{ q: "docs" }] } };
+  const cases = [
+    ["responses", { stream: false }],
+    ["responses", { stream: true }],
+    ["alpha/search", search],
+    [
+      "alpha/search",
+      search,
+      {
+        mode: "tavily",
+        base_url: "https://tavily.example",
+        api_key: "tavily-key",
+        max_results: 4,
+      },
+    ],
+  ];
+  for (const [path, fields, web_search] of cases) {
+    clearConfigCacheForTests();
+    const response = await worker.fetch(
+      new Request(`https://gateway.example/v1/${path}`, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer client-key",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ model: "gpt-5.6-sol", ...fields }),
+      }),
+      testEnv({ ...config, web_search }),
+      {},
+    );
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, "model_not_found");
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
 test("configured Tavily search returns a provider 404 without upstream fallback", async () => {
   clearConfigCacheForTests();
   const config = gatewayConfig();
@@ -649,6 +693,15 @@ test("prefer_native forwards alpha search to a provider with web search support"
 
 for (const [reason, unreachable] of [
   ["the native search provider is not on the client key", () => {}],
+  [
+    "the native search provider has no enabled model",
+    (config) => {
+      config.api_keys[0].providers.push("search");
+      config.providers[1].model_settings = {
+        "upstream-chat": { disabled: true },
+      };
+    },
+  ],
   [
     "the native search provider has no enabled credential",
     (config) => {

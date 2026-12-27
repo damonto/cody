@@ -13,8 +13,7 @@ import { accountsOptions, cacheAccounts, refreshModels } from "./api";
 export function useModelDiscovery({
   id,
   credentials,
-  models: savedModels,
-}: Pick<OAuthProviderConfig, "id" | "credentials" | "models">) {
+}: Pick<OAuthProviderConfig, "id" | "credentials">) {
   const cache = useQueryClient();
   const selectAccounts = useCallback(
     (accounts: AccountView[]) => {
@@ -56,10 +55,9 @@ export function useModelDiscovery({
       ),
     onSuccess: (values) => cacheAccounts(cache, values),
   });
-  const models = new Map(savedModels.map((id) => [id, id]));
-  for (const account of accounts.data ?? []) {
-    for (const model of [...account.models, ...(account.siwc?.models ?? [])])
-      models.set(model.id, model.display_name);
-  }
+  const models = (accounts.data ?? []).flatMap((account) => [
+    ...account.models,
+    ...(account.siwc?.models ?? []),
+  ]);
   return { accounts, discover, models, canDiscover: ready.length > 0 };
 }

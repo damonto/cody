@@ -57,6 +57,10 @@ import {
   upstreamResponseLogFields,
 } from "../http/upstream-log.ts";
 import { requestProtocol } from "../protocol.ts";
+import {
+  hasEnabledProviderModel,
+  isProviderModelDisabled,
+} from "../provider-model.ts";
 import type { ProxyFailure } from "../proxies/errors.ts";
 import { upstreamSecretValues } from "../routing/credentials.ts";
 import {
@@ -354,7 +358,11 @@ function aggregateClientModels<T>(
     if (!success) continue;
     const routes = routesByProvider.get(provider.id) ?? {};
     const aliasesByModel = indexModelAliases(provider.id, routes);
-    const allowedModels = new Set(provider.models);
+    const allowedModels = new Set(
+      provider.models.filter(
+        (model) => !isProviderModelDisabled(provider, model),
+      ),
+    );
     for (const upstream of models) {
       if (!allowedModels.has(upstream.id)) continue;
       const aliases = aliasesByModel.get(upstream.id) ?? [];
@@ -732,7 +740,7 @@ export async function handleModels(
   const format = modelsFormatFor(request);
   const nativeProvider =
     format === "openai" ? undefined : nativeCatalogProviders[format];
-  const configuredTargets = allowedProviderCandidates(config, client).filter(
+  const catalogTargets = allowedProviderCandidates(config, client).filter(
     ({ provider }) =>
       (nativeProvider === undefined ||
         provider.type === nativeProvider ||
@@ -743,21 +751,29 @@ export async function handleModels(
     client.api_key,
     ...upstreamSecretValues(config),
   ]);
+  const configuredTargets = catalogTargets.filter(({ provider }) =>
+    hasEnabledProviderModel(provider),
+  );
+  requestLog?.set({
+    routing: {
+      candidate_providers: configuredTargets.map(({ provider }) => provider.id),
+    },
+  });
+  requestLog?.mergeSection("catalog", { response_format: format });
+  if (catalogTargets.length > 0 && configuredTargets.length === 0) {
+    requestLog?.mergeSection("catalog", {
+      cache_enabled: false,
+      cache: "bypass",
+    });
+    return jsonResponse(modelsPayload([], new Map(), format));
+  }
   const ttlMs = cacheTtlMs(env);
   const oauthIdentity =
     ttlMs > 0
       ? await codexCacheIdentity(request, env, configuredTargets)
       : null;
   const cacheEnabled = oauthIdentity !== null;
-  requestLog?.set({
-    routing: {
-      candidate_providers: configuredTargets.map(({ provider }) => provider.id),
-    },
-  });
-  requestLog?.mergeSection("catalog", {
-    response_format: format,
-    cache_enabled: cacheEnabled,
-  });
+  requestLog?.mergeSection("catalog", { cache_enabled: cacheEnabled });
   const cacheKey = await modelsCacheKey(
     request,
     config,

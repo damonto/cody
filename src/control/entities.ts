@@ -57,6 +57,7 @@ export const entitySchemas = {
   provider_models: ordered.extend({
     provider_id: z.uuid(),
     model: z.string(),
+    disabled: flag,
     context_window: z.number().int().positive().nullable(),
   }),
   model_routes: ordered.extend({

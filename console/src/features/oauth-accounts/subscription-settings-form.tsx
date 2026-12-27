@@ -2,7 +2,7 @@ import { CodexAccountSelection } from "../../../../src/config/values.ts";
 
 import { Choice, ErrorNotice } from "@/components/common";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { ModelPickerFields } from "@/features/providers/model-picker-fields";
 import { FieldError } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -164,46 +164,12 @@ export function SubscriptionSettingsForm({
                   {account.models_error}
                 </p>
               ))}
-            <form.AppField name="models">
-              {(field) => (
-                <>
-                  {models.size ? (
-                    <div className="relative grid max-h-80 gap-3 overflow-auto rounded-md border p-3">
-                      {[...models].map(([id, label]) => (
-                        <Label
-                          key={id}
-                          className="flex items-center gap-3 text-sm"
-                        >
-                          <Checkbox
-                            checked={field.state.value.includes(id)}
-                            onCheckedChange={(checked) =>
-                              field.handleChange(
-                                checked
-                                  ? [...field.state.value, id]
-                                  : field.state.value.filter(
-                                      (value) => value !== id,
-                                    ),
-                              )
-                            }
-                          />
-                          <span>
-                            {label}
-                            <span className="ml-2 font-mono text-xs text-muted-foreground">
-                              {id}
-                            </span>
-                          </span>
-                        </Label>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      Authorize an account to discover models.
-                    </p>
-                  )}
-                  <FieldError errors={fieldErrors(field)} />
-                </>
-              )}
-            </form.AppField>
+            <ModelPickerFields
+              form={form}
+              fields={{ models: "models", model_settings: "model_settings" }}
+              saved={initial.models}
+              catalog={models}
+            />
           </TabsContent>
           <TabsContent
             value="routing"

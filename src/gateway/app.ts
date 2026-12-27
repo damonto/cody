@@ -17,6 +17,7 @@ import {
   type GatewayEndpoint,
   type InferencePath,
 } from "./protocol.ts";
+import { hasEnabledProviderModel } from "./provider-model.ts";
 import { allowedProviderCandidates } from "./routing/routing.ts";
 import { handleConfiguredWebSearch } from "./search/search.ts";
 import { handleSessions } from "./sessions/handlers.ts";
@@ -124,6 +125,7 @@ function shouldUseConfiguredWebSearch(r: GatewayRequest): boolean {
     !allowedProviderCandidates(r.config, r.client).some(
       ({ provider }) =>
         provider.supports_web_search &&
+        hasEnabledProviderModel(provider) &&
         (provider.type !== ProviderType.Codex ||
           codexRequestMode(r.request, provider.use_siwc) === "native"),
     )

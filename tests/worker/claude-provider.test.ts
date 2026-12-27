@@ -329,7 +329,11 @@ test("Anthropic catalogs preserve native entries and append configured gateway e
       return url.hostname === "upstream.example"
         ? Response.json({
             data: [
-              { id: sonnet.id, object: "model", owned_by: "gateway" },
+              {
+                id: sonnet.id,
+                object: "model",
+                display_name: "Gateway Sonnet",
+              },
               { id: "glm-5.3", object: "model", owned_by: "gateway" },
               { id: "unconfigured", object: "model", owned_by: "gateway" },
             ],
@@ -379,6 +383,18 @@ test("Anthropic catalogs preserve native entries and append configured gateway e
     id: "unconfigured",
     object: "model",
     owned_by: "gateway",
+  });
+
+  settings.providers[0]!.model_settings = { [sonnet.id]: { disabled: true } };
+  const partial = await discover("Claude Code");
+  expect(partial.data?.map(({ id }) => id)).toEqual([
+    opus.id,
+    "opus-alias",
+    sonnet.id,
+    "glm-5.3",
+  ]);
+  expect(partial.data?.find(({ id }) => id === sonnet.id)).toMatchObject({
+    display_name: "Gateway Sonnet",
   });
 });
 

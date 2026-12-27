@@ -58,6 +58,7 @@ export function settingsFormValues(
     disabled: provider.disabled,
     proxy_group: provider.proxy_group,
     models: [...provider.models],
+    model_settings: provider.model_settings,
     retry: provider.retry,
     supports_websocket: provider.supports_websocket,
     supports_web_search: provider.supports_web_search,

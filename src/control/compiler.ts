@@ -9,7 +9,11 @@ import {
 import { modelPriceSchema, reportingSchema } from "../billing/schema.ts";
 import { DEFAULT_REPORTING } from "../billing/config.ts";
 import type { GatewayConfig } from "../config/types.ts";
-import type { EntityRows, ModelRouteEntity } from "./entities.ts";
+import type {
+  EntityRows,
+  ModelRouteEntity,
+  ProviderModelEntity,
+} from "./entities.ts";
 import { secretReference } from "./secrets.ts";
 
 const objectSchema = z.record(z.string(), z.unknown());
@@ -74,6 +78,15 @@ export function groupsFromEntities(
     }),
   );
 }
+export function modelSettingsFromEntity(model: ProviderModelEntity) {
+  return {
+    id: model.id,
+    disabled: !!model.disabled,
+    ...(model.context_window === null
+      ? {}
+      : { context_window: model.context_window }),
+  };
+}
 export function providersFromEntities(
   rows: Pick<
     EntityRows,
@@ -84,8 +97,12 @@ export function providersFromEntities(
     | "model_route_providers"
   >,
 ) {
-  return ordered(rows.providers).map((provider) =>
-    providerSchema.parse({
+  const models = ordered(rows.provider_models);
+  return ordered(rows.providers).map((provider) => {
+    const providerModels = models.filter(
+      (model) => model.provider_id === provider.id,
+    );
+    return providerSchema.parse({
       ...objectSchema.parse(JSON.parse(provider.settings_json)),
       id: provider.id,
       name: provider.name,
@@ -95,21 +112,12 @@ export function providersFromEntities(
       ...(provider.proxy_group_id === null
         ? {}
         : { proxy_group: provider.proxy_group_id }),
-      models: ordered(rows.provider_models)
-        .filter((model) => model.provider_id === provider.id)
-        .map((model) => model.model),
+      models: providerModels.map((model) => model.model),
       model_settings: Object.fromEntries(
-        ordered(rows.provider_models)
-          .filter((model) => model.provider_id === provider.id)
-          .map((model) => [
-            model.model,
-            {
-              id: model.id,
-              ...(model.context_window === null
-                ? {}
-                : { context_window: model.context_window }),
-            },
-          ]),
+        providerModels.map((model) => [
+          model.model,
+          modelSettingsFromEntity(model),
+        ]),
       ),
       model_routes: routesFromEntities(rows, "provider", provider.id),
       credentials: ordered(rows.provider_credentials)
@@ -132,8 +140,8 @@ export function providersFromEntities(
             ? {}
             : { proxy_group: credential.proxy_group_id }),
         })),
-    }),
-  );
+    });
+  });
 }
 export function clientsFromEntities(
   rows: Pick<

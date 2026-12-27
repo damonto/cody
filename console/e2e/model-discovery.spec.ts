@@ -40,7 +40,7 @@ function account(provider: NativeProvider, model: string): AccountView {
 async function mockDiscovery(
   page: Page,
   provider: NativeProvider,
-  ready = true,
+  { ready = true, warmRouting = false } = {},
 ) {
   const current = account(provider, "current-model");
   current.models_error = "Current account discovery failed";
@@ -68,7 +68,7 @@ async function mockDiscovery(
       ],
     }),
   );
-  await mockApi(page, draft);
+  const api = await mockApi(page, draft);
   const refreshes: string[] = [];
   await page.route("**/console/api/provider-accounts**", async (route) => {
     const request = route.request();
@@ -94,17 +94,106 @@ async function mockDiscovery(
     }
     await route.fulfill({ json: view });
   });
-  await page.goto(`/console/providers/${provider}`);
+  if (warmRouting) {
+    await page.goto("/console/routing");
+    await expect(
+      page.getByRole("heading", { name: "Model routes" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Providers", exact: true }).click();
+    await page
+      .getByRole("link", {
+        name: provider === "codex" ? "Codex" : "Claude",
+        exact: true,
+      })
+      .click();
+  } else {
+    await page.goto(`/console/providers/${provider}`);
+  }
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "Models", exact: true }).click();
   await expect(
     dialog.getByText("Current account discovery failed"),
   ).toBeVisible();
-  return { dialog, current, refreshes };
+  return { api, dialog, current, refreshes };
 }
 
 for (const provider of providers) {
+  test(`${provider} saves model switches separately from model removal`, async ({
+    page,
+  }) => {
+    const { api, dialog } = await mockDiscovery(page, provider, {
+      warmRouting: true,
+    });
+    const saved = () =>
+      api.current().config.providers.find((item) => item.type === provider)!;
+    const before = saved().model_settings?.["saved-model"];
+    const reopen = async () => {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await dialog.getByRole("tab", { name: "Models", exact: true }).click();
+    };
+    const check = dialog.getByRole("checkbox", { name: "saved-model" });
+    const toggle = dialog.getByRole("switch", {
+      name: "Enabled for saved-model",
+    });
+    const save = dialog.getByRole("button", { name: "Save settings" });
+    const warning = dialog.getByText(/may remove prices and routes/);
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(check).toBeChecked();
+    await expect(warning).toHaveCount(0);
+    await expect(dialog.getByText("0 enabled / 1 configured")).toBeVisible();
+    await dialog.getByRole("button", { name: "Discover models" }).click();
+    await expect(
+      dialog.getByRole("checkbox", { name: "fresh-model" }),
+    ).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    expect(api.current().version).toBe(1);
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(saved().models).toEqual(["saved-model"]);
+    expect(saved().model_settings?.["saved-model"]).toEqual({
+      ...before,
+      disabled: true,
+    });
+    await reopen();
+    await expect(toggle).not.toBeChecked();
+    await check.uncheck();
+    await expect(warning).toBeVisible();
+    await expect(toggle).toHaveCount(0);
+    await check.check();
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await reopen();
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(saved().model_settings?.["saved-model"]).toEqual({
+      ...before,
+      disabled: false,
+    });
+    await reopen();
+    await dialog.getByRole("checkbox", { name: "fresh-model" }).check();
+    await check.uncheck();
+    await expect(warning).toBeVisible();
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(saved().models).toEqual(["fresh-model"]);
+    expect(saved().model_settings).not.toHaveProperty("saved-model");
+
+    const routingRefresh = Promise.all(
+      ["clients", "model-routes"].map((resource) =>
+        page.waitForResponse((response) =>
+          response.url().endsWith(`/console/api/${resource}`),
+        ),
+      ),
+    );
+    await page.getByRole("link", { name: "Model routes", exact: true }).click();
+    await routingRefresh;
+  });
+
   test(`${provider} model discovery excludes removed accounts and their errors`, async ({
     page,
   }) => {
@@ -157,7 +246,9 @@ for (const provider of providers) {
   test(`${provider} model discovery requires a configured ready account`, async ({
     page,
   }) => {
-    const { dialog, refreshes } = await mockDiscovery(page, provider, false);
+    const { dialog, refreshes } = await mockDiscovery(page, provider, {
+      ready: false,
+    });
     await expect(
       dialog.getByRole("button", { name: "Discover models" }),
     ).toBeDisabled();

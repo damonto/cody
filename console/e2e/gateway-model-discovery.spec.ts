@@ -56,7 +56,7 @@ test("discover before saving a gateway, search, select and add manual IDs", asyn
   ).toEqual(["upstream-7", "custom"]);
 });
 
-test("saved models survive discovery, errors and retries until explicitly disabled", async ({
+test("saved models survive discovery, errors and retries until explicitly removed", async ({
   page,
 }) => {
   const mock = await mockApi(page);
@@ -91,21 +91,29 @@ test("saved models survive discovery, errors and retries until explicitly disabl
   await discover.click();
   const model = dialog.getByRole("checkbox", { name: /upstream-7/ });
   await model.check();
+  const toggle = dialog.getByRole("switch", { name: "Enabled for upstream-7" });
+  await toggle.click();
   await discover.click();
   await expect(dialog.getByText("Catalog unavailable")).toBeVisible();
   await expect(model).toBeChecked();
+  await model.uncheck();
   await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(
     dialog.getByRole("checkbox", { name: /another/i }),
   ).toBeVisible();
   await expect(saved).toBeChecked();
-  await expect(model).toBeChecked();
+  await expect(toggle).toHaveCount(0);
+  await model.check();
+  await expect(toggle).not.toBeChecked();
   await saved.uncheck();
   expect(mock.current().version).toBe(1);
   expect(mock.calls.some((call) => call.endsWith("/reveal"))).toBe(false);
   await save.click();
   await expect(dialog).toBeHidden();
   expect(mock.current().config.providers[0].models).toEqual(["upstream-7"]);
+  expect(mock.current().config.providers[0].model_settings).toEqual({
+    "upstream-7": { id: expect.any(String), disabled: true },
+  });
 });
 
 test("changing connection details discards discovered options and cancels stale requests", async ({
@@ -267,4 +275,58 @@ test("search reaches models beyond the first page without losing selection", asy
     );
   });
   expect(extraSpace).toBeLessThanOrEqual(1);
+});
+
+test("a disabled gateway model retains its settings and editable price", async ({
+  page,
+}) => {
+  const api = await mockApi(page);
+  const saved = () => api.current().config.providers[0];
+  const before = saved().model_settings?.["example-model"];
+  const open = async () => {
+    await page.getByRole("button", { name: "Configure", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Models" }).click();
+  };
+  await page.goto("/console/providers/ai-gateway");
+  const dialog = page.getByRole("dialog");
+  const toggle = dialog.getByRole("switch", {
+    name: "Enabled for example-model",
+  });
+  await open();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(dialog.getByText("0 enabled / 1 configured")).toBeVisible();
+  await expect(dialog.getByText(/may remove prices and routes/)).toHaveCount(0);
+  await dialog.getByRole("searchbox").fill("unrelated");
+  await expect(toggle).toHaveCount(0);
+  await dialog.getByRole("searchbox").clear();
+  await dialog.getByRole("tab", { name: "Credentials" }).click();
+  await dialog.getByRole("tab", { name: "Models" }).click();
+  await expect(toggle).not.toBeChecked();
+  expect(api.current().version).toBe(1);
+  await dialog.getByRole("button", { name: "Save provider" }).click();
+  await expect(dialog).toBeHidden();
+  expect(saved().models).toEqual(["example-model"]);
+  expect(saved().model_settings?.["example-model"]).toEqual({
+    ...before,
+    disabled: true,
+  });
+
+  await page.goto("/console/pricing");
+  const input = page.getByLabel("Input", { exact: true }).first();
+  await expect(input).toHaveValue("3");
+  await input.fill("7");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(() => api.current().version).toBe(3);
+  expect(saved().model_settings?.["example-model"]).toEqual({
+    ...before,
+    disabled: true,
+  });
+  await page.goto("/console/providers/ai-gateway");
+  await open();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await open();
+  await expect(toggle).not.toBeChecked();
 });

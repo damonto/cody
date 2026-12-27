@@ -226,6 +226,7 @@ export const aiGatewayProviderSchema = z.strictObject({
       z.string(),
       z.strictObject({
         id: z.uuid().optional(),
+        disabled: boolean.optional(),
         context_window: tokenCountSchema.positive().optional(),
       }),
     )

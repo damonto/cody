@@ -475,6 +475,38 @@ test("historical restoration does not decrypt revoked historical keys", async ()
   }
 });
 
+test("native providers persist independent settings for the same physical model", async (t) => {
+  const { ProviderService } =
+    await import("../src/control/services/providers.ts");
+  const { nativeSettingsSchema } =
+    await import("../src/control/resource-input.ts");
+  const db = await database();
+  t.after(() => db.close());
+  const store = new ControlStore(db, key);
+  const service = new ProviderService(store);
+  for (const [version, type] of ["codex", "claude"].entries()) {
+    const request = nativeSettingsSchema.parse({
+      type,
+      disabled: true,
+      priority: 100,
+      models: ["shared"],
+      model_settings: { shared: { disabled: type === "codex" } },
+    });
+    await service.saveNative(
+      { version, operation_id: crypto.randomUUID(), actor: "test", request },
+      type,
+      request,
+    );
+  }
+  const { providers } = await store.current();
+  const codex = providers.find((p) => p.type === "codex").model_settings.shared;
+  const claude = providers.find((p) => p.type === "claude").model_settings
+    .shared;
+  assert.notEqual(codex.id, claude.id);
+  assert.equal(codex.disabled, true);
+  assert.equal(claude.disabled, false);
+});
+
 test("the global Codex SIWC switch persists through fenced settings without modifying credentials", async () => {
   const { ProviderService } =
     await import("../src/control/services/providers.ts");

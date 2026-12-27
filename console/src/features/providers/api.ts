@@ -2,6 +2,7 @@ import { resourceKeys } from "@/lib/resources";
 import type {
   AiGatewayProviderConfig,
   OAuthProviderConfig,
+  ProviderConfig,
   OAuthCredentialConfig,
 } from "../../../../src/config/types";
 import { discoveryResultSchema } from "../../../../src/admin/model-discovery-schema";
@@ -41,13 +42,25 @@ export async function discoverProviderModels(
   return result.data.models;
 }
 
-const providerResources = [
-  resourceKeys.providers,
+const providerModelResources = [
   resourceKeys.prices,
   resourceKeys.clients,
   resourceKeys.routes,
+];
+const providerResources = [
+  resourceKeys.providers,
+  ...providerModelResources,
   ["entity-names"],
 ];
+
+// Keep unchecked models' draft settings until save so undoing a removal is lossless.
+function configuredModelSettings({ models, model_settings }: ProviderConfig) {
+  if (!model_settings) return;
+  const selected = new Set(models);
+  return Object.fromEntries(
+    Object.entries(model_settings).filter(([id]) => selected.has(id)),
+  );
+}
 
 export function useSaveProvider() {
   return useConfigurationMutation<{
@@ -58,7 +71,10 @@ export function useSaveProvider() {
     const json = {
       version: input.version,
       operation_id: input.operation_id,
-      provider: withoutId(input.provider),
+      provider: {
+        ...withoutId(input.provider),
+        model_settings: configuredModelSettings(input.provider),
+      },
     };
     return input.id === null
       ? read(rpc.providers.$post({ json }))
@@ -79,7 +95,11 @@ export function useDeleteProvider() {
 }
 
 type NativeChange = { version: number } & (
-  | { action: "settings"; provider: OAuthProviderConfig }
+  | {
+      action: "settings";
+      provider: OAuthProviderConfig;
+      removesModels: boolean;
+    }
   | {
       action: "create-credential";
       providerId: string;
@@ -99,7 +119,9 @@ export function useNativeProviderMutation(type: OAuthProviderConfig["type"]) {
       resourceKeys.providers,
       [...resourceKeys.native, type],
       ["entity-names"],
-      ...(input.action === "settings" ? [resourceKeys.prices] : []),
+      ...(input.action === "settings" && input.removesModels
+        ? providerModelResources
+        : []),
     ],
     (input) => {
       const operation = {
@@ -110,8 +132,12 @@ export function useNativeProviderMutation(type: OAuthProviderConfig["type"]) {
         const {
           id: _id,
           credentials: _credentials,
-          ...settings
+          ...fields
         } = input.provider;
+        const settings = {
+          ...fields,
+          model_settings: configuredModelSettings(input.provider),
+        };
         return read(
           rpc["native-providers"][":type"].$put({
             param: { type: settings.type },

@@ -2,12 +2,10 @@ import { useStore } from "@tanstack/react-form";
 import { RefreshCw } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { Button } from "@/components/ui/button";
-import { FieldError } from "@/components/ui/field";
 import { TabsContent } from "@/components/ui/tabs";
 import { withForm } from "@/lib/form";
-import { fieldErrors } from "@/lib/form-errors";
 import { selectProviderCredential } from "../../../../src/shared/credential-selection";
-import { ModelPicker } from "./model-picker";
+import { ModelPickerFields } from "./model-picker-fields";
 import { providerFormOptions } from "./form-options";
 import { useGatewayModelDiscovery } from "./use-gateway-model-discovery";
 
@@ -55,19 +53,13 @@ export const ModelFields = withForm({
         {models?.length === 0 && (
           <p role="status">No models returned by the upstream.</p>
         )}
-        <form.AppField name="models">
-          {(field) => (
-            <>
-              <ModelPicker
-                saved={saved}
-                catalog={models}
-                value={field.state.value}
-                onChange={field.handleChange}
-              />
-              <FieldError errors={fieldErrors(field)} />
-            </>
-          )}
-        </form.AppField>
+        <ModelPickerFields
+          form={form}
+          fields={{ models: "models", model_settings: "model_settings" }}
+          allowManual
+          saved={saved}
+          catalog={models}
+        />
       </TabsContent>
     );
   },

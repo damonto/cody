@@ -4,34 +4,47 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import type { ProviderConfig } from "../../../../src/config/types";
 import type { DiscoveryResult } from "../../../../src/admin/model-discovery-schema";
 
 const PAGE_SIZE = 100;
+
+export type ModelPickerOptions = {
+  saved: readonly string[];
+  catalog?: DiscoveryResult["models"];
+  allowManual?: boolean;
+};
 
 export function ModelPicker({
   saved,
   catalog,
   value,
   onChange,
-}: {
-  saved: string[];
-  catalog?: DiscoveryResult["models"];
+  settings,
+  onEnabledChange,
+  allowManual = false,
+}: ModelPickerOptions & {
   value: string[];
-  onChange: (ids: string[]) => void;
+  onChange: (update: (ids: string[]) => string[]) => void;
+  settings: ProviderConfig["model_settings"];
+  onEnabledChange: (id: string, enabled: boolean) => void;
 }) {
-  const [manual, setManual] = useState<string[]>([]);
+  const [draftOptions, setDraftOptions] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const selected = new Set(value);
+  const enabled = value.filter((id) => !settings?.[id]?.disabled).length;
   const options = useMemo(() => {
-    const byId = new Map([...saved, ...manual].map((id) => [id, id]));
-    for (const { id, display_name } of catalog ?? [])
-      byId.set(id, display_name);
-    // A refresh can omit models the user already checked.
-    for (const id of value) if (!byId.has(id)) byId.set(id, id);
+    const discovered = new Map(
+      catalog?.map(({ id, display_name }) => [id, display_name]),
+    );
+    const byId = new Map(saved.map((id) => [id, id]));
+    for (const id of draftOptions) if (!discovered.has(id)) byId.set(id, id);
+    for (const [id, label] of discovered) byId.set(id, label);
     return byId;
-  }, [saved, manual, catalog, value]);
+  }, [saved, draftOptions, catalog]);
 
   const query = search.trim().toLowerCase();
   const matches: [string, string][] = [];
@@ -49,9 +62,21 @@ export function ModelPicker({
     setSearch(text);
     setLimit(PAGE_SIZE);
   };
+  const remember = (ids: string[]) => {
+    setDraftOptions((current) => [...new Set([...current, ...ids])]);
+  };
+  const setConfigured = (id: string, checked: boolean) => {
+    // A selection stays available for undo even if a later catalog omits it.
+    if (checked) remember([id]);
+    onChange((current) =>
+      checked
+        ? [...new Set([...current, id])]
+        : current.filter((model) => model !== id),
+    );
+  };
   const add = (ids: string[]) => {
-    setManual([...new Set([...manual, ...ids])]);
-    onChange([...new Set([...value, ...ids])]);
+    remember(ids);
+    onChange((current) => [...new Set([...current, ...ids])]);
     filter("");
   };
 
@@ -59,9 +84,10 @@ export function ModelPicker({
     <>
       {options.size > 0 && (
         <>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Input
               type="search"
+              className="min-w-36 flex-1"
               aria-label="Search models"
               placeholder="Search by name or ID"
               value={search}
@@ -71,38 +97,59 @@ export function ModelPicker({
               onChange={(event) => filter(event.target.value)}
             />
             <span className="shrink-0 text-xs text-muted-foreground">
-              {selected.size} enabled
+              {enabled} enabled / {selected.size} configured
             </span>
           </div>
+          <p className="text-xs text-muted-foreground">
+            Turn off the switch to pause new requests and keep prices and
+            routes. Uncheck the model to remove it.
+          </p>
           <div className="relative grid max-h-72 gap-3 overflow-auto rounded-md border p-3">
             {!matches.length && (
               <p className="text-muted-foreground">No matching models.</p>
             )}
-            {matches.slice(0, limit).map(([id, label]) => (
-              <Label
-                key={id}
-                className="flex cursor-pointer items-center gap-3"
-              >
-                <Checkbox
-                  checked={selected.has(id)}
-                  onCheckedChange={(checked) =>
-                    onChange(
-                      checked
-                        ? [...value, id]
-                        : value.filter((model) => model !== id),
-                    )
-                  }
-                />
-                <span className="min-w-0 wrap-anywhere">
-                  {label}
-                  {label !== id && (
-                    <span className="ml-2 font-mono text-xs text-muted-foreground">
-                      {id}
+            {matches.slice(0, limit).map(([id, label]) => {
+              const configured = selected.has(id);
+              const disabled = configured && settings?.[id]?.disabled;
+              return (
+                <div
+                  key={id}
+                  className="flex items-center justify-between gap-3"
+                >
+                  <Label className="min-w-0 cursor-pointer gap-3">
+                    <Checkbox
+                      checked={configured}
+                      onCheckedChange={(checked) =>
+                        setConfigured(id, checked === true)
+                      }
+                    />
+                    <span
+                      className={
+                        disabled
+                          ? "text-muted-foreground wrap-anywhere"
+                          : "wrap-anywhere"
+                      }
+                    >
+                      {label}
+                      {label !== id && (
+                        <span className="ml-2 font-mono text-xs text-muted-foreground">
+                          {id}
+                        </span>
+                      )}
                     </span>
+                  </Label>
+                  {configured && (
+                    <Switch
+                      aria-label={`Enabled for ${id}`}
+                      checked={!disabled}
+                      onCheckedChange={(checked) =>
+                        onEnabledChange(id, checked)
+                      }
+                    />
                   )}
-                </span>
-              </Label>
-            ))}
+                </div>
+              );
+            })}
             {matches.length > limit && (
               <Button
                 type="button"
@@ -117,15 +164,20 @@ export function ModelPicker({
       )}
       {saved.some((id) => !selected.has(id)) && (
         <p role="alert" className="text-sm text-destructive">
-          Saving may remove prices and routes for disabled models.
+          Saving may remove prices and routes for unchecked models.
         </p>
       )}
-      {!selected.size && (
+      {allowManual && !selected.size && (
         <p className="text-sm text-muted-foreground">
-          Enable at least one model or add a model ID manually.
+          Select at least one model or add a model ID manually.
         </p>
       )}
-      <ManualModels onAdd={add} />
+      {allowManual && <ManualModels onAdd={add} />}
+      {!allowManual && !options.size && (
+        <p className="text-sm text-muted-foreground">
+          Authorize an account to discover models.
+        </p>
+      )}
     </>
   );
 }

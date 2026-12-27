@@ -7,6 +7,7 @@ import { oauthAccountAvailability } from "../../providers/oauth/availability.ts"
 import { claudeQuotaRoute } from "../../providers/claude/routing.ts";
 import { SessionAffinityStatus } from "./values.ts";
 import { CodexAccountSelection, ProviderType } from "../../config/values.ts";
+import { isProviderModelDisabled } from "../provider-model.ts";
 
 import { HealthScope, ProviderAvailabilityReason } from "../health/values.ts";
 import { type ProviderTransport } from "../../providers/transport-values.ts";
@@ -44,6 +45,8 @@ export { selectProviderCredential };
 export interface ModelRoute {
   requestedModel: string;
   targets: ModelRoutedProvider[];
+  /** Distinguish disabled models from binding changes on established WebSockets. */
+  hasDisabledTarget: boolean;
 }
 
 export interface RoutedProvider {
@@ -197,7 +200,9 @@ export function resolveModelRoute(
   options: ResolveModelRouteOptions = {},
 ): ModelRoute {
   const allowedProviders = new Set(client.providers);
-  const targets = config.providers.flatMap<ModelRoutedProvider>((provider) => {
+  const targets: ModelRoutedProvider[] = [];
+  let hasDisabledTarget = false;
+  for (const provider of config.providers) {
     if (
       provider.disabled ||
       !allowedProviders.has(provider.id) ||
@@ -209,7 +214,7 @@ export function resolveModelRoute(
         )) ||
       options.requiredCapabilities?.some((capability) => !provider[capability])
     ) {
-      return [];
+      continue;
     }
     const modelRoutes = modelRoutesForProvider(config, client, provider);
     const providerRouteApplied = Object.hasOwn(modelRoutes, requestedModel);
@@ -221,15 +226,23 @@ export function resolveModelRoute(
       !routeAllowsProvider(configuredRoute, provider.id) ||
       !provider.models.includes(upstreamModel)
     ) {
-      return [];
+      continue;
     }
     const target = routedProvider(provider);
-    return target
-      ? [{ ...target, upstreamModel, routeApplied: providerRouteApplied }]
-      : [];
-  });
+    if (!target) continue;
+    if (isProviderModelDisabled(provider, upstreamModel)) {
+      hasDisabledTarget = true;
+      continue;
+    }
+    targets.push({
+      ...target,
+      upstreamModel,
+      routeApplied: providerRouteApplied,
+    });
+  }
   return {
     requestedModel,
+    hasDisabledTarget,
     targets: sortRoutedProviders(targets, config),
   };
 }

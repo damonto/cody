@@ -16,7 +16,12 @@ import {
 } from "../resource-input.ts";
 import { ControlInputError, required } from "../errors.ts";
 import { providerTables } from "../repository.ts";
-import { live, ordered, providersFromEntities } from "../compiler.ts";
+import {
+  live,
+  modelSettingsFromEntity,
+  ordered,
+  providersFromEntities,
+} from "../compiler.ts";
 import { maskSecrets } from "../secrets.ts";
 import { put, reorder, replaceRoutes, providerFor } from "./shared.ts";
 
@@ -214,17 +219,21 @@ function writeSettings(
     settings_json: JSON.stringify(settings),
   });
   const before = rows.provider_models.filter((row) => row.provider_id === id);
+  const previousByModel = new Map(before.map((row) => [row.model, row]));
   rows.provider_models = rows.provider_models.filter(
     (row) => row.provider_id !== id,
   );
   for (const [position, model] of models.entries()) {
-    const previous = before.find((row) => row.model === model);
-    const modelMetadata = work.metadata(previous);
+    const previous = previousByModel.get(model);
+    const current = previous?.deleted_at === null ? previous : undefined;
+    const setting = model_settings?.[model];
     rows.provider_models.push({
-      ...modelMetadata,
+      ...work.metadata(previous),
       provider_id: id,
       model,
-      context_window: model_settings?.[model]?.context_window ?? null,
+      disabled: (setting?.disabled ?? current?.disabled) ? 1 : 0,
+      context_window:
+        setting?.context_window ?? current?.context_window ?? null,
       position,
     });
   }
@@ -566,10 +575,7 @@ export class ProviderService {
         .filter((row) => row.provider_id === id)
         .map((row) => ({
           name: row.model,
-          id: row.id,
-          ...(row.context_window === null
-            ? {}
-            : { context_window: row.context_window }),
+          ...modelSettingsFromEntity(row),
         }));
     });
   }

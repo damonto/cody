@@ -110,9 +110,17 @@ export function NativeProviderPage<T extends NativeType>({
   const saveEditor = async (next: Provider<T>) => {
     if (!editor) return;
     const version = editor.snapshot.version;
-    if (editor.kind === "settings")
-      await save.mutateAsync({ action: "settings", provider: next, version });
-    else if (editor.kind === "remove")
+    if (editor.kind === "settings") {
+      const configuredModels = new Set(next.models);
+      await save.mutateAsync({
+        action: "settings",
+        provider: next,
+        version,
+        removesModels: editor.snapshot.provider.models.some(
+          (model) => !configuredModels.has(model),
+        ),
+      });
+    } else if (editor.kind === "remove")
       await save.mutateAsync({
         action: "delete-credential",
         providerId: next.id,

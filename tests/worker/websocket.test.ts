@@ -1568,46 +1568,71 @@ test("a recovered higher-priority provider changes affinity and requires WebSock
   await higherClosed;
 });
 
-test("a later response.create reloads configuration and closes when WebSocket support is revoked", async () => {
-  const config = gatewayConfig();
-  await putConfig(config);
-  const upstream = upstreamPair();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => openUpstream(upstream)),
-  );
-
-  const { socket } = await openGatewaySocket();
-  const firstUpstreamMessage = nextUpstreamMessage(upstream);
-  socket.send(
-    JSON.stringify({ type: "response.create", model: "client-model" }),
-  );
-  await firstUpstreamMessage;
-
-  const completed = nextMessage(socket);
-  await sendUpstream(upstream, JSON.stringify({ type: "response.completed" }));
-  await completed;
-
-  config.providers[0].supports_websocket = false;
-  await putConfig(config);
-
-  const reconnectError = nextMessage(socket);
-  const clientClosed = nextClose(socket);
-  const upstreamClosed = nextUpstreamClose(upstream);
-  socket.send(
-    JSON.stringify({ type: "response.create", model: "client-model" }),
-  );
-
-  expect(JSON.parse((await reconnectError) as string)).toMatchObject({
-    type: "error",
+test.each([
+  {
+    change: "WebSocket support is revoked",
+    update: (provider: AiGatewayProviderConfig) => {
+      provider.supports_websocket = false;
+    },
     status: 503,
-    error: { code: "websocket_reconnect_required" },
-  });
-  expect((await clientClosed).code).toBe(1012);
-  await upstreamClosed;
-  await takeUpstreamMessages(upstream);
-  expect(upstream.pendingMessages).toHaveLength(0);
-});
+    code: "websocket_reconnect_required",
+    closeCode: 1012,
+  },
+  {
+    change: "the alias target is disabled",
+    update: (provider: AiGatewayProviderConfig) => {
+      provider.model_settings = { "upstream-model": { disabled: true } };
+    },
+    status: 400,
+    code: "model_not_found",
+    closeCode: 1008,
+  },
+])(
+  "a later response.create reloads configuration and closes when $change",
+  async ({ update, status, code, closeCode }) => {
+    const config = gatewayConfig();
+    await putConfig(config);
+    const upstream = upstreamPair();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => openUpstream(upstream)),
+    );
+
+    const { socket } = await openGatewaySocket();
+    const firstUpstreamMessage = nextUpstreamMessage(upstream);
+    socket.send(
+      JSON.stringify({ type: "response.create", model: "client-model" }),
+    );
+    await firstUpstreamMessage;
+
+    const completed = nextMessage(socket);
+    await sendUpstream(
+      upstream,
+      JSON.stringify({ type: "response.completed" }),
+    );
+    await completed;
+
+    update(config.providers[0]);
+    await putConfig(config);
+
+    const errorMessage = nextMessage(socket);
+    const clientClosed = nextClose(socket);
+    const upstreamClosed = nextUpstreamClose(upstream);
+    socket.send(
+      JSON.stringify({ type: "response.create", model: "client-model" }),
+    );
+
+    expect(JSON.parse((await errorMessage) as string)).toMatchObject({
+      type: "error",
+      status,
+      error: { code },
+    });
+    expect((await clientClosed).code).toBe(closeCode);
+    await upstreamClosed;
+    await takeUpstreamMessages(upstream);
+    expect(upstream.pendingMessages).toHaveLength(0);
+  },
+);
 
 test("a later response.create reauthenticates the client against current configuration", async () => {
   const config = gatewayConfig();
