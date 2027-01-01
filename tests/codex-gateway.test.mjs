@@ -462,6 +462,7 @@ test("Codex catalogs preserve native ModelInfo and append configured gateway mod
   f.config.providers[1].models.push("gemini-3.8-flash", "unconfigured");
   const alias = "gpt-6.2-sol";
   f.config.model_routes = { [alias]: { model: MODEL } };
+  const reviewer = { slug: "codex-auto-review", visibility: "hide" };
   const info = {
     slug: MODEL,
     display_name: "Account catalog",
@@ -486,7 +487,7 @@ test("Codex catalogs preserve native ModelInfo and append configured gateway mod
         ],
       });
     accountIds.push(request.headers.get("chatgpt-account-id"));
-    return Response.json({ models: [info] });
+    return Response.json({ models: [info, reviewer] });
   });
   const discover = async () => {
     const response = await handleModels(
@@ -504,18 +505,33 @@ test("Codex catalogs preserve native ModelInfo and append configured gateway mod
   assert.deepEqual(accountIds, ["account-1"]);
   assert.deepEqual(models.slice(0, 2), [info, { ...info, slug: alias }]);
   assert.equal(models.length, 3);
-  assert.equal(models[2].slug, "gemini-3.8-flash");
-  assert.equal(models[2].display_name, "Gemini 3.8 Flash");
-  assert.equal(models[2].supports_experimental_context, false);
+  const gatewayModel = models[2];
+  assert.equal(gatewayModel.slug, "gemini-3.8-flash");
+  assert.equal(gatewayModel.display_name, "Gemini 3.8 Flash");
+  assert.equal(gatewayModel.supports_experimental_context, false);
 
-  f.config.providers[0].model_settings = { [MODEL]: { disabled: true } };
+  f.config.providers[0].models.push(reviewer.slug);
+  const reviewed = await discover();
+  const main = { ...info, auto_review_model_override: reviewer.slug };
+  assert.deepEqual(reviewed.models, [
+    main,
+    { ...main, slug: alias },
+    reviewer,
+    { ...gatewayModel, auto_review_model_override: reviewer.slug },
+  ]);
+
+  f.config.providers[0].model_settings = {
+    [MODEL]: { disabled: true },
+    [reviewer.slug]: { disabled: true },
+  };
   const gatewayOnly = await discover();
   assert.deepEqual(
     gatewayOnly.models.map(({ slug }) => slug),
     [alias, "gemini-3.8-flash"],
   );
   assert.equal(gatewayOnly.models[0].display_name, "Backup");
-  assert.deepEqual(accountIds, ["account-1"]);
+  assert.equal(gatewayOnly.models[0].auto_review_model_override, undefined);
+  assert.deepEqual(accountIds, ["account-1", "account-1"]);
 });
 
 test("a rejected catalog account cools so the next request can use another account", async (t) => {

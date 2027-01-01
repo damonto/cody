@@ -201,6 +201,7 @@ test("the same catalog metadata serves Codex and Anthropic routes", async (t) =>
         {
           id: "gemini-3.8-flash",
           priority: 4.5,
+          auto_review_model_override: "upstream-reviewer",
           default_reasoning_level: null,
           supported_reasoning_levels: [{ effort: 42 }],
         },
@@ -240,6 +241,7 @@ test("the same catalog metadata serves Codex and Anthropic routes", async (t) =>
   );
   const sol = codex.models[1];
   assert.equal(sol.display_name, "GPT-6.2-Sol");
+  assert.equal(sol.auto_review_model_override, "codex-auto-review");
   assert.equal(sol.context_window, 500_000);
   assert.equal(sol.max_context_window, 872_000);
   assert.equal(sol.priority, 17);
@@ -259,6 +261,7 @@ test("the same catalog metadata serves Codex and Anthropic routes", async (t) =>
   );
   const gemini = codex.models[2];
   assert.equal(gemini.priority, 501);
+  assert.equal(gemini.auto_review_model_override, "upstream-reviewer");
   assert.equal(gemini.default_reasoning_level, null);
   assert.deepEqual(
     gemini.supported_reasoning_levels.map(({ effort }) => effort),
@@ -282,6 +285,50 @@ test("the same catalog metadata serves Codex and Anthropic routes", async (t) =>
   assert.equal(
     anthropic.data.find(({ id }) => id === "gemini-3.8-flash").supports1m,
     true,
+  );
+});
+
+test("Codex defaults to the review alias only when the client can see it", async (t) => {
+  const config = modelConfig(2);
+  const models = [
+    { slug: "main" },
+    { slug: "unset", auto_review_model_override: null },
+    { slug: "custom", auto_review_model_override: "other-reviewer" },
+  ];
+  config.providers[1].models = models.map(({ slug }) => slug);
+  t.mock.method(globalThis, "fetch", async (request) => {
+    if (new URL(request.url).hostname === "provider-0.example")
+      return Response.json({ data: [{ id: "model" }] });
+    return Response.json({ models });
+  });
+  const { env } = healthEnvironment();
+  const discover = async (client) => {
+    const request = new Request("https://gateway.example/v1/models", {
+      headers: { "user-agent": "Codex CLI" },
+    });
+    const response = await handleModels(request, env, config, client);
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    return payload.models.map(({ slug, auto_review_model_override }) => [
+      slug,
+      auto_review_model_override,
+    ]);
+  };
+
+  const [client] = config.api_keys;
+  assert.deepEqual(await discover(client), [
+    ["codex-auto-review", undefined],
+    ["main", "codex-auto-review"],
+    ["unset", "codex-auto-review"],
+    ["custom", "other-reviewer"],
+  ]);
+  assert.deepEqual(
+    await discover({ ...client, id: "limited", providers: ["provider-1"] }),
+    [
+      ["main", undefined],
+      ["unset", null],
+      ["custom", "other-reviewer"],
+    ],
   );
 });
 

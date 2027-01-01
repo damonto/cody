@@ -144,6 +144,10 @@ export function codexModelInfo(entry: ClientModel): JsonObject {
     ),
     context_window,
     max_context_window,
+    auto_review_model_override:
+      source.auto_review_model_override === null
+        ? null
+        : stringValue(source.auto_review_model_override),
     default_reasoning_level: defaultReasoning,
     supported_reasoning_levels: reasoning,
     supports_experimental_context: false,

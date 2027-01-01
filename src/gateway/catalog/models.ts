@@ -600,14 +600,14 @@ function modelsPayload(
     ),
   ];
   switch (format) {
-    case "codex":
-      return {
-        models: aggregateClientModels(
-          orderedResults,
-          routesByProvider,
-          codexCatalogEntry,
-        ),
-      };
+    case "codex": {
+      const models = aggregateClientModels(
+        orderedResults,
+        routesByProvider,
+        codexCatalogEntry,
+      );
+      return { models: withDefaultCodexReviewer(models) };
+    }
     case "anthropic": {
       const data = aggregateClientModels(
         orderedResults,
@@ -622,6 +622,18 @@ function modelsPayload(
       };
     }
   }
+}
+
+function withDefaultCodexReviewer(models: JsonObject[]): JsonObject[] {
+  // API key clients need an explicit override to select this reviewer.
+  const reviewer = CODEX_AUTO_REVIEW_MODEL;
+  if (!models.some(({ slug }) => slug === reviewer)) return models;
+
+  return models.map((model) =>
+    model.slug === reviewer || model.auto_review_model_override != null
+      ? model
+      : { ...model, auto_review_model_override: reviewer },
+  );
 }
 
 function codexCatalogEntry(
