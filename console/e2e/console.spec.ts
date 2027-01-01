@@ -554,7 +554,10 @@ for (const protocol of ["openai", "anthropic"] as const) {
       .getByText("Routed model", { exact: true })
       .locator("..")
       .getByRole("button", { name: "Model mismatch", exact: true });
-    await modelWarning.focus();
+    await dialog
+      .getByRole("tabpanel", { name: "Routing & attempts" })
+      .press("Tab");
+    await expect(modelWarning).toBeFocused();
     await expect(
       tooltip.getByText("provider/example-model-2026-10-01", { exact: true }),
     ).toBeVisible();

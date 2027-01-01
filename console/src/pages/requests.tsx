@@ -260,7 +260,8 @@ export default function Requests() {
           if (!open) setSelected(null);
         }}
       >
-        <SheetContent className="w-full overflow-y-auto p-0 sm:max-w-2xl">
+        {/* Finish dismissing with the overlay so the next row click opens a fresh sheet. */}
+        <SheetContent className="w-full overflow-y-auto p-0 data-closed:duration-100 sm:max-w-2xl">
           <SheetHeader className="border-b p-6">
             <SheetTitle>Request details</SheetTitle>
             <SheetDescription>
